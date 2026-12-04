@@ -199,16 +199,20 @@ class MainActivity : ComponentActivity() {
             file.outputStream().buffered(65536).use { out ->
                 out.write(headerBuffer.array())
 
-                val rowPixels = IntArray(width)
-                val rowByteBuffer = java.nio.ByteBuffer.allocate(width * 4)
-                rowByteBuffer.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                val chunkRows = minOf(256, maxOf(1, height))
+                val chunkPixels = IntArray(width * chunkRows)
+                val chunkByteBuffer = java.nio.ByteBuffer.allocate(width * chunkRows * 4)
+                chunkByteBuffer.order(java.nio.ByteOrder.LITTLE_ENDIAN)
 
-                for (y in 0 until height) {
-                    val safeY = y.coerceIn(0, maxOf(0, bitmap.height - 1))
-                    bitmap.getPixels(rowPixels, 0, width, 0, safeY, width, 1)
-                    rowByteBuffer.clear()
-                    rowByteBuffer.asIntBuffer().put(rowPixels)
-                    out.write(rowByteBuffer.array())
+                var y = 0
+                while (y < height) {
+                    val rows = minOf(chunkRows, height - y)
+                    val pixelCount = width * rows
+                    bitmap.getPixels(chunkPixels, 0, width, 0, y, width, rows)
+                    chunkByteBuffer.clear()
+                    chunkByteBuffer.asIntBuffer().put(chunkPixels, 0, pixelCount)
+                    out.write(chunkByteBuffer.array(), 0, pixelCount * 4)
+                    y += rows
                 }
             }
         }
@@ -1686,28 +1690,6 @@ fun StitchTab(
                                     val dir = File(cacheOutParent, outputName)
                                     dir.mkdirs()
 
-                                    val progressFile = File(context.cacheDir, "prog_$uniqueTime.json")
-
-                                    val monitor = launch {
-                                        while (isActive) {
-                                            if (progressFile.exists()) {
-                                                try {
-                                                    val j = JSONObject(progressFile.readText())
-                                                    val p = j.optInt("processed", 0)
-                                                    val t = j.optInt("total", 1)
-                                                    val prog = if (t > 0) p.toFloat() / t else 0f
-                                                    individualProgress[zipIndex] = prog
-                                                    val currentSum = individualProgress.values.sum()
-                                                    val overallProg = (completedCount.get() + currentSum) / totalZipCount
-                                                    withContext(Dispatchers.Main) {
-                                                        progress = overallProg.coerceIn(0f, 1f)
-                                                    }
-                                                } catch (_: Exception) {}
-                                            }
-                                            delay(200)
-                                        }
-                                    }
-
                                     val finalPathStr = SmartStitcher.runAsync(
                                         inputFolder = cacheIn.absolutePath,
                                         splitHeight = splitHeight.toIntOrNull() ?: 5000,
@@ -1726,15 +1708,22 @@ fun StitchTab(
                                         pdfOutput = if (effectivePreCheckManual) false else packagingOption == PackagingOption.PDF,
                                         pdfPassword = pdfPassword.takeIf { it.isNotBlank() },
                                         zipPassword = zipPassword.takeIf { it.isNotBlank() },
-                                        progressPath = progressFile.absolutePath,
+                                        progressPath = null,
                                         progressOffset = 0,
                                         markDone = true,
                                         splitMode = splitMode,
                                         quality = quality,
-                                        skipStitching = skipStitching
+                                        skipStitching = skipStitching,
+                                        onProgress = { p, t ->
+                                            val prog = if (t > 0) p.toFloat() / t else 0f
+                                            individualProgress[zipIndex] = prog
+                                            val currentSum = individualProgress.values.sum()
+                                            val overallProg = (completedCount.get() + currentSum) / totalZipCount
+                                            scope.launch(Dispatchers.Main) {
+                                                progress = overallProg.coerceIn(0f, 1f)
+                                            }
+                                        }
                                     )
-
-                                    monitor.cancel()
 
                                     if (effectivePreCheckManual) {
                                         val convertedDir = MainActivity.processOutput(dir, outputType, PackagingOption.FOLDER, quality)
@@ -1857,7 +1846,6 @@ fun StitchTab(
 
                                     cacheIn.deleteRecursively()
                                     cacheOutParent.deleteRecursively()
-                                    progressFile.delete()
 
                                     individualProgress.remove(zipIndex)
                                     val finishedCount = completedCount.incrementAndGet()
@@ -3986,6 +3974,8 @@ fun BatoTab(
 
 fun copyFromTree(ctx: android.content.Context, treeUri: Uri, dest: java.io.File) {
     val root = DocumentFile.fromTreeUri(ctx, treeUri) ?: return
+    val imageExts = setOf("png", "jpg", "jpeg", "jfif", "webp", "bmp", "tiff", "tif", "tga", "avif", "jxl")
+    val jpgExts = setOf("jpg", "jpeg", "jfif")
 
     fun copy(doc: DocumentFile, base: java.io.File, isRoot: Boolean) {
         if (doc.isDirectory) {
@@ -3997,38 +3987,44 @@ fun copyFromTree(ctx: android.content.Context, treeUri: Uri, dest: java.io.File)
 
         val name = doc.name ?: return
         val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        val isImage = ext in setOf(
-            "png", "jpg", "jpeg", "webp", "bmp", "tiff", "tif", "tga", "avif", "jxl"
-        )
-        if (!isImage) return
+        if (ext !in imageExts) return
 
-        val isJpg = ext in setOf("jpg", "jpeg", "jfif")
+        val isJpg = ext in jpgExts
         val baseName = name.substringBeforeLast('.')
 
-        if (isJpg && MainActivity.isFakeJpg(ctx, doc.uri)) {
-            val header = ByteArray(32)
-            val read = try {
-                ctx.contentResolver.openInputStream(doc.uri)?.use { it.read(header) } ?: 0
-            } catch (_: Exception) { 0 }
-            val headerStr = if (read >= 12) String(header, 0, read, Charsets.US_ASCII) else ""
-            val isJxl = (read >= 2 && header[0] == 0xFF.toByte() && header[1] == 0x0A.toByte()) ||
-                    (read >= 12 && (headerStr.substring(4, 8) == "JXL " || headerStr.contains("ftypjxl")))
-            val extToUse = if (isJxl) "jxl" else "webp"
+        ctx.contentResolver.openInputStream(doc.uri)?.use { rawIns ->
+            val bis = java.io.BufferedInputStream(rawIns, 65536)
+            var outFile = java.io.File(base, name)
 
-            val targetName = "$baseName.$extToUse"
-            var targetFile = java.io.File(base, targetName)
-            var index = 1
-            while (targetFile.exists()) {
-                targetFile = java.io.File(base, "${baseName}_$index.$extToUse")
-                index += 1
+            if (isJpg) {
+                bis.mark(32)
+                val header = ByteArray(32)
+                val read = bis.read(header)
+                bis.reset()
+
+                if (read >= 2) {
+                    val headerStr = String(header, 0, read, Charsets.US_ASCII)
+                    val isWebp = read >= 12 && headerStr.startsWith("RIFF") && headerStr.substring(8, 12) == "WEBP"
+                    val isFakeJpg = headerStr.contains("Fake jpg")
+                    val isAvif = read >= 12 && headerStr.substring(4, 12) == "ftypavif"
+                    val isJxl = (header[0] == 0xFF.toByte() && header[1] == 0x0A.toByte()) ||
+                            (read >= 12 && (headerStr.substring(4, 8) == "JXL " || headerStr.contains("ftypjxl")))
+
+                    if (isFakeJpg || isWebp || isAvif || isJxl) {
+                        val extToUse = if (isJxl) "jxl" else "webp"
+                        var targetFile = java.io.File(base, "$baseName.$extToUse")
+                        var index = 1
+                        while (targetFile.exists()) {
+                            targetFile = java.io.File(base, "${baseName}_$index.$extToUse")
+                            index += 1
+                        }
+                        outFile = targetFile
+                    }
+                }
             }
-            ctx.contentResolver.openInputStream(doc.uri)?.use { ins ->
-                targetFile.outputStream().use { outs -> ins.copyTo(outs) }
-            }
-        } else {
-            val outFile = java.io.File(base, name)
-            ctx.contentResolver.openInputStream(doc.uri)?.use { ins ->
-                outFile.outputStream().use { outs -> ins.copyTo(outs) }
+
+            outFile.outputStream().buffered(65536).use { outs ->
+                bis.copyTo(outs, 65536)
             }
         }
     }
@@ -4509,31 +4505,42 @@ fun copyToTree(
         }
     }
 
-    fun upload(file: java.io.File, parent: DocumentFile, overrideMime: String? = null) {
+    fun upload(
+        file: java.io.File,
+        parent: DocumentFile,
+        existingInParent: Map<String?, DocumentFile>?,
+        overrideMime: String? = null
+    ) {
         if (file.isDirectory) {
-            val dir = parent.findFile(file.name)?.takeIf { it.isDirectory } ?: parent.createDirectory(file.name)!!
+            val existingDir = if (existingInParent != null) {
+                existingInParent[file.name]?.takeIf { it.isDirectory }
+            } else {
+                parent.findFile(file.name)?.takeIf { it.isDirectory }
+            }
+            val dir = existingDir ?: parent.createDirectory(file.name)!!
+            val childMap = if (existingDir != null) {
+                dir.listFiles().associateBy { it.name }
+            } else {
+                emptyMap()
+            }
             val children = file.listFiles()?.sortedWith(NaturalOrderComparator()) ?: emptyList()
             for (child in children) {
-                upload(child, dir, null)
-                try { Thread.sleep(15) } catch (_: Exception) {}
+                upload(child, dir, childMap, null)
             }
         } else {
             val mime = overrideMime ?: inferredMime(file)
-            val existing = parent.findFile(file.name)?.let { current ->
-                if (current.isDirectory) {
-                    current.delete()
-                    null
-                } else {
-                    current
-                }
+            val existing = if (existingInParent != null) {
+                existingInParent[file.name]
+            } else {
+                parent.findFile(file.name)
             }
             if (existing != null) existing.delete()
 
             val target = parent.createFile(mime, file.name)!!
-            ctx.contentResolver.openOutputStream(target.uri, "w")?.use { outs ->
-                file.inputStream().use { ins -> ins.copyTo(outs) }
+            ctx.contentResolver.openOutputStream(target.uri, "w")?.buffered(65536)?.use { outs ->
+                file.inputStream().buffered(65536).use { ins -> ins.copyTo(outs, 65536) }
             }
         }
     }
-    upload(src, destTree, mimeOverride)
+    upload(src, destTree, null, mimeOverride)
 }

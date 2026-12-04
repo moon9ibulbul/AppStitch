@@ -6,6 +6,7 @@
         android:label="AstralStitch"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="true"
+        android:largeHeap="true"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.Material3.DayNight.NoActionBar">
