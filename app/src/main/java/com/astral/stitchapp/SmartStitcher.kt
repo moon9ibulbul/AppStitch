@@ -1108,7 +1108,7 @@ object SmartStitcher {
         val numCandidates = coarseCandidates.size
         val coarsePenalties = DoubleArray(numCandidates) { Double.MAX_VALUE }
         val firstZeroIdx = AtomicInteger(Int.MAX_VALUE)
-        val globalBestBits = AtomicLong(Double.doubleToRawLongBits(Double.MAX_VALUE))
+        val globalBestBits = AtomicLong(Double.MAX_VALUE.toRawBits())
 
         val workerCount = minOf(4, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
         val winHeight = window * 2 + 1
@@ -1146,7 +1146,7 @@ object SmartStitcher {
                             break
                         }
                         if (penalty < currentMin) {
-                            val newBits = Double.doubleToRawLongBits(penalty)
+                            val newBits = penalty.toRawBits()
                             while (true) {
                                 val prevBits = globalBestBits.get()
                                 if (penalty >= Double.fromBits(prevBits)) break
