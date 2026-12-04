@@ -510,7 +510,7 @@ fun MainScreen(isDarkTheme: Boolean, onThemeChange: (Boolean) -> Unit) {
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text("AstralStitch v1.5.9") },
+                    title = { Text("AstralStitch v1.6.0") },
                     actions = {
                         IconButton(onClick = { showSettings = true }) {
                             Icon(Icons.Default.Settings, contentDescription = "Settings")
@@ -4537,8 +4537,9 @@ fun copyToTree(
             if (existing != null) existing.delete()
 
             val target = parent.createFile(mime, file.name)!!
-            ctx.contentResolver.openOutputStream(target.uri, "w")?.buffered(65536)?.use { outs ->
+            ctx.contentResolver.openOutputStream(target.uri, "w")?.use { outs ->
                 file.inputStream().buffered(65536).use { ins -> ins.copyTo(outs, 65536) }
+                outs.flush()
             }
         }
     }

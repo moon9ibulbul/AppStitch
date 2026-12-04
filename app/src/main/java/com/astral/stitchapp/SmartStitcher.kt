@@ -846,13 +846,19 @@ object SmartStitcher {
             return@coroutineScope
         }
 
-        val estimatedSlices = maxOf(1, (maxHeight + splitHeight - 1) / splitHeight)
+        val isWebp = outputType.equals(".webp", ignoreCase = true)
+        val webpMaxDim = 16383
+        val effectiveSplitHeight = if (isWebp) minOf(splitHeight, webpMaxDim) else splitHeight
+        val maxSliceHeightLimit = if (isWebp) webpMaxDim else Int.MAX_VALUE
+        val encodeWorkers = if (isWebp) minOf(2, workerCount) else workerCount
+
+        val estimatedSlices = maxOf(1, (maxHeight + effectiveSplitHeight - 1) / effectiveSplitHeight)
         progressWriter.ensureTotal(estimatedSlices)
 
         val channel = Channel<SliceJob>(capacity = channelCapacity)
         val savedCount = AtomicInteger(0)
 
-        val workers = List(workerCount) {
+        val workers = List(encodeWorkers) {
             launch(Dispatchers.IO) {
                 for (job in channel) {
                     try {
@@ -878,7 +884,7 @@ object SmartStitcher {
                     val startI = i
                     while (i < metas.size) {
                         val imgH = metas[i].scaledHeight
-                        if (chunkH + imgH <= splitHeight) {
+                        if (chunkH + imgH <= effectiveSplitHeight) {
                             chunkH += imgH
                             i++
                         } else {
@@ -901,30 +907,33 @@ object SmartStitcher {
                 }
             } else {
                 var splitOffset = 0
-                val lookahead = (1.3 * splitHeight).toInt() + 24
+                val lookahead = minOf(maxSliceHeightLimit, (1.3 * effectiveSplitHeight).toInt()) + 24
 
-                while (splitOffset + splitHeight < maxHeight) {
+                while (splitOffset + effectiveSplitHeight < maxHeight) {
                     canvas.prefetchRange(splitOffset, minOf(maxHeight, splitOffset + lookahead))
 
-                    val newSplitHeight = when (splitMode) {
-                        1 -> splitHeight
+                    val rawSplitHeight = when (splitMode) {
+                        1 -> effectiveSplitHeight
                         2 -> adjustSplitLocation2D(
                             canvas = canvas,
-                            splitHeight = splitHeight,
+                            splitHeight = effectiveSplitHeight,
                             splitOffset = splitOffset,
                             sensitivity = sensitivity,
                             ignorablePixels = ignorablePixels,
-                            scanStep = scanStep
+                            scanStep = scanStep,
+                            maxAllowedHeight = maxSliceHeightLimit
                         )
                         else -> adjustSplitLocation(
                             canvas = canvas,
-                            splitHeight = splitHeight,
+                            splitHeight = effectiveSplitHeight,
                             splitOffset = splitOffset,
                             sensitivity = sensitivity,
                             ignorablePixels = ignorablePixels,
-                            scanStep = scanStep
+                            scanStep = scanStep,
+                            maxAllowedHeight = maxSliceHeightLimit
                         )
                     }
+                    val newSplitHeight = rawSplitHeight.coerceIn(1, minOf(maxSliceHeightLimit, maxHeight - splitOffset))
 
                     val slice = canvas.extractSlice(0, splitOffset, maxWidth, newSplitHeight)
                     val idx = totalProduced++
@@ -1066,7 +1075,8 @@ object SmartStitcher {
         splitOffset: Int,
         sensitivity: Int,
         ignorablePixels: Int,
-        scanStep: Int
+        scanStep: Int,
+        maxAllowedHeight: Int = Int.MAX_VALUE
     ): Int = coroutineScope {
         val threshold = (255 * (1.0 - (sensitivity / 100.0))).toInt().coerceAtLeast(5)
         val maxHeight = canvas.height
@@ -1074,7 +1084,7 @@ object SmartStitcher {
         val window = 12
 
         val minH = (0.4 * splitHeight).toInt().coerceAtLeast(1)
-        val maxH = (1.3 * splitHeight).toInt().coerceAtMost(maxHeight - splitOffset - 1)
+        val maxH = minOf((1.3 * splitHeight).toInt(), maxAllowedHeight).coerceAtMost(maxHeight - splitOffset - 1)
 
         val coarseStep = maxOf(scanStep * 3, 15)
 
@@ -1244,7 +1254,8 @@ object SmartStitcher {
             splitOffset = splitOffset,
             sensitivity = sensitivity,
             ignorablePixels = ignorablePixels,
-            scanStep = scanStep
+            scanStep = scanStep,
+            maxAllowedHeight = maxAllowedHeight
         )
     }
 
@@ -1421,7 +1432,8 @@ object SmartStitcher {
         splitOffset: Int,
         sensitivity: Int,
         ignorablePixels: Int,
-        scanStep: Int
+        scanStep: Int,
+        maxAllowedHeight: Int = Int.MAX_VALUE
     ): Int {
         val threshold = (255 * (1.0 - (sensitivity / 100.0))).toInt()
         var newSplitHeight = splitHeight
@@ -1436,7 +1448,10 @@ object SmartStitcher {
         while (adjustInProgress) {
             adjustInProgress = false
             val splitRow = splitOffset + newSplitHeight
-            if (splitRow > lastRow) break
+            if (splitRow > lastRow || newSplitHeight > maxAllowedHeight) {
+                newSplitHeight = minOf(newSplitHeight, maxAllowedHeight, maxHeight - splitOffset)
+                break
+            }
 
             canvas.getPixels(rowBuffer, 0, maxWidth, 0, splitRow, maxWidth, 1)
 
@@ -1467,7 +1482,7 @@ object SmartStitcher {
                 adjustInProgress = true
             }
         }
-        return newSplitHeight
+        return newSplitHeight.coerceIn(1, minOf(maxAllowedHeight, maxHeight - splitOffset))
     }
 
     private inline fun getLuminance(pixel: Int): Int {
@@ -1481,41 +1496,76 @@ object SmartStitcher {
         when (outputType.lowercase(Locale.ROOT)) {
             ".bmp" -> MainActivity.saveAsBmp(bitmap, file)
             ".jpg", ".jpeg" -> {
-                file.outputStream().buffered(65536).use { out ->
+                file.outputStream().use { out ->
                     bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), out)
+                    out.flush()
                 }
             }
             ".webp" -> {
-                file.outputStream().buffered(65536).use { out ->
-                    if (android.os.Build.VERSION.SDK_INT >= 30) {
-                        if (quality >= 100) {
-                            bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, out)
-                        } else {
-                            bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, quality.coerceIn(1, 100), out)
+                var ok = false
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    if (quality >= 100) {
+                        ok = file.outputStream().use { out ->
+                            val res = bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 75, out)
+                            out.flush()
+                            res
+                        } && file.length() > 0L
+                        if (!ok) {
+                            ok = file.outputStream().use { out ->
+                                val res = bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 100, out)
+                                out.flush()
+                                res
+                            } && file.length() > 0L
                         }
                     } else {
-                        @Suppress("DEPRECATION")
-                        bitmap.compress(Bitmap.CompressFormat.WEBP, quality.coerceIn(1, 100), out)
+                        ok = file.outputStream().use { out ->
+                            val res = bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, quality.coerceIn(1, 100), out)
+                            out.flush()
+                            res
+                        } && file.length() > 0L
+                    }
+                }
+                if (!ok) {
+                    @Suppress("DEPRECATION")
+                    ok = file.outputStream().use { out ->
+                        val res = bitmap.compress(Bitmap.CompressFormat.WEBP, quality.coerceIn(1, 100), out)
+                        out.flush()
+                        res
+                    } && file.length() > 0L
+                }
+                if (!ok) {
+                    file.outputStream().use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        out.flush()
                     }
                 }
             }
             ".avif" -> {
-                file.outputStream().buffered(65536).use { out ->
-                    val avifFormat = try {
-                        Bitmap.CompressFormat.valueOf("AVIF")
-                    } catch (_: Exception) {
-                        null
-                    }
-                    if (avifFormat != null) {
-                        bitmap.compress(avifFormat, quality.coerceIn(1, 100), out)
-                    } else {
+                val avifFormat = try {
+                    Bitmap.CompressFormat.valueOf("AVIF")
+                } catch (_: Exception) {
+                    null
+                }
+                val ok = if (avifFormat != null) {
+                    file.outputStream().use { out ->
+                        val res = bitmap.compress(avifFormat, quality.coerceIn(1, 100), out)
+                        out.flush()
+                        res
+                    } && file.length() > 0L
+                } else {
+                    false
+                }
+                if (!ok) {
+                    file.outputStream().use { out ->
                         bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        out.flush()
                     }
                 }
             }
             else -> { // .png
-                file.outputStream().buffered(65536).use { out ->
+                file.outputStream().use { out ->
                     bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    out.flush()
                 }
             }
         }

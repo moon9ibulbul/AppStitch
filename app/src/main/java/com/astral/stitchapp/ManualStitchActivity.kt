@@ -577,30 +577,63 @@ private fun saveManualSlices(
                             }
                         }
                         ".webp" -> {
-                            outFile.outputStream().buffered(65536).use { out ->
-                                if (android.os.Build.VERSION.SDK_INT >= 30) {
-                                    if (quality >= 100) {
-                                        sliceBmp.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, out)
-                                    } else {
-                                        sliceBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, quality.coerceIn(1, 100), out)
+                            var ok = false
+                            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                                if (quality >= 100) {
+                                    ok = outFile.outputStream().use { out ->
+                                        val res = sliceBmp.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 75, out)
+                                        out.flush()
+                                        res
+                                    } && outFile.length() > 0L
+                                    if (!ok) {
+                                        ok = outFile.outputStream().use { out ->
+                                            val res = sliceBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 100, out)
+                                            out.flush()
+                                            res
+                                        } && outFile.length() > 0L
                                     }
                                 } else {
-                                    @Suppress("DEPRECATION")
-                                    sliceBmp.compress(Bitmap.CompressFormat.WEBP, quality.coerceIn(1, 100), out)
+                                    ok = outFile.outputStream().use { out ->
+                                        val res = sliceBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, quality.coerceIn(1, 100), out)
+                                        out.flush()
+                                        res
+                                    } && outFile.length() > 0L
+                                }
+                            }
+                            if (!ok) {
+                                @Suppress("DEPRECATION")
+                                ok = outFile.outputStream().use { out ->
+                                    val res = sliceBmp.compress(Bitmap.CompressFormat.WEBP, quality.coerceIn(1, 100), out)
+                                    out.flush()
+                                    res
+                                } && outFile.length() > 0L
+                            }
+                            if (!ok) {
+                                outFile.outputStream().use { out ->
+                                    sliceBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                    out.flush()
                                 }
                             }
                         }
                         ".avif" -> {
-                            outFile.outputStream().buffered(65536).use { out ->
-                                val avifFormat = try {
-                                    Bitmap.CompressFormat.valueOf("AVIF")
-                                } catch (_: Exception) {
-                                    null
-                                }
-                                if (avifFormat != null) {
-                                    sliceBmp.compress(avifFormat, quality.coerceIn(1, 100), out)
-                                } else {
+                            val avifFormat = try {
+                                Bitmap.CompressFormat.valueOf("AVIF")
+                            } catch (_: Exception) {
+                                null
+                            }
+                            val ok = if (avifFormat != null) {
+                                outFile.outputStream().use { out ->
+                                    val res = sliceBmp.compress(avifFormat, quality.coerceIn(1, 100), out)
+                                    out.flush()
+                                    res
+                                } && outFile.length() > 0L
+                            } else {
+                                false
+                            }
+                            if (!ok) {
+                                outFile.outputStream().use { out ->
                                     sliceBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                    out.flush()
                                 }
                             }
                         }
