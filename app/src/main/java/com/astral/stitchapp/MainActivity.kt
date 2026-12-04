@@ -16,13 +16,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -40,9 +44,11 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
@@ -56,6 +62,9 @@ import android.webkit.WebViewClient
 import androidx.documentfile.provider.DocumentFile
 import java.util.zip.ZipInputStream
 import com.astral.stitchapp.ui.theme.AstralStitchTheme
+import com.astral.stitchapp.ui.theme.ModernProgressBar
+import com.astral.stitchapp.ui.theme.SectionCard
+import com.astral.stitchapp.ui.theme.StatusBadge
 import com.astral.stitchapp.rawloader.BatoEngine
 import com.astral.stitchapp.rawloader.MangaGoSyncManager
 import com.astral.stitchapp.rawloader.KaganeSyncManager
@@ -473,8 +482,9 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(isDarkTheme: Boolean, onThemeChange: (Boolean) -> Unit) {
-    var selectedTab by remember { mutableIntStateOf(0) }
     val titles = listOf("Local", "Rawloader", "Manual")
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { titles.size })
+    val scope = rememberCoroutineScope()
     var showSettings by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
@@ -507,44 +517,84 @@ fun MainScreen(isDarkTheme: Boolean, onThemeChange: (Boolean) -> Unit) {
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            Column {
-                TopAppBar(
-                    title = { Text("AstralStitch v1.6.0") },
-                    actions = {
-                        IconButton(onClick = { showSettings = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = "Settings")
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+                shadowElevation = 2.dp
+            ) {
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent
+                        ),
+                        title = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "AstralStitch",
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                                )
+                                StatusBadge(
+                                    text = "v1.6.0",
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = { showSettings = true }) {
+                                Icon(Icons.Default.Settings, contentDescription = "Settings")
+                            }
                         }
-                    }
-                )
-                TabRow(selectedTabIndex = selectedTab) {
-                    titles.forEachIndexed { index, title ->
-                        Tab(
-                            selected = selectedTab == index,
-                            onClick = { selectedTab = index },
-                            text = { Text(title) }
-                        )
+                    )
+                    TabRow(
+                        selectedTabIndex = pagerState.currentPage,
+                        containerColor = Color.Transparent
+                    ) {
+                        titles.forEachIndexed { index, title ->
+                            val isSelected = pagerState.currentPage == index
+                            Tab(
+                                selected = isSelected,
+                                onClick = {
+                                    scope.launch { pagerState.animateScrollToPage(index) }
+                                },
+                                text = {
+                                    Text(
+                                        text = title,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
     ) { padding ->
-        Box(modifier = Modifier.padding(padding)) {
-            Box(Modifier.fillMaxSize().zIndex(if (selectedTab == 0) 1f else 0f).alpha(if (selectedTab == 0) 1f else 0f)) {
-                StitchTab(
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 2,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) { page ->
+            when (page) {
+                0 -> StitchTab(
                     availableTemplates = availableTemplates,
                     onRefreshTemplates = { refreshTemplates() }
                 )
-            }
-            Box(Modifier.fillMaxSize().zIndex(if (selectedTab == 1) 1f else 0f).alpha(if (selectedTab == 1) 1f else 0f)) {
-                BatoTab(
+                1 -> BatoTab(
                     availableTemplates = availableTemplates,
                     onRefreshTemplates = { refreshTemplates() },
                     showSettings = showSettings
                 )
-            }
-            Box(Modifier.fillMaxSize().zIndex(if (selectedTab == 2) 1f else 0f).alpha(if (selectedTab == 2) 1f else 0f)) {
-                ManualTab()
+                else -> ManualTab()
             }
         }
     }
@@ -556,11 +606,14 @@ fun CookieWebViewDialog(
     onDismiss: () -> Unit,
     onCookiesCaptured: (String) -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Card(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
+                .padding(8.dp),
             shape = MaterialTheme.shapes.large
         ) {
             Column(Modifier.fillMaxSize()) {
@@ -660,20 +713,53 @@ fun CookieWebViewDialog(
                     },
                     modifier = Modifier.weight(1f)
                 )
-                Button(
-                    onClick = {
-                        val cookieManager = CookieManager.getInstance()
-                        val cookies = cookieManager.getCookie(url)
-                        if (cookies != null) {
-                            onCookiesCaptured(cookies)
-                        }
-                        onDismiss()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(8.dp)
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 4.dp
                 ) {
-                    Text("Capture Cookies & Close")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(0.8f).height(40.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text(
+                                "Close",
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                val cookieManager = CookieManager.getInstance()
+                                val cookies = cookieManager.getCookie(url)
+                                if (cookies != null) {
+                                    onCookiesCaptured(cookies)
+                                }
+                                onDismiss()
+                            },
+                            modifier = Modifier.weight(1.4f).height(40.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        ) {
+                            Text(
+                                "Capture Cookies & Close",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -882,167 +968,363 @@ fun SettingsScreen(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Card(
+    var patchesExpanded by remember { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            shape = MaterialTheme.shapes.large
+                .fillMaxWidth(0.94f)
+                .heightIn(max = 680.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 3.dp
         ) {
-            Column(
-                modifier = Modifier
-                    .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text("Settings", style = MaterialTheme.typography.headlineMedium)
-                HorizontalDivider()
-
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Dark Mode")
-                    Switch(checked = isDarkTheme, onCheckedChange = onThemeChange)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close Settings")
+                    }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Notification Sound")
-                    Switch(checked = soundEnabled, onCheckedChange = {
-                        soundEnabled = it
-                        prefs.edit().putBoolean("sound_enabled", it).apply()
-                    })
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Choose Input Zip")
-                    Switch(checked = chooseZip, onCheckedChange = {
-                        chooseZip = it
-                        if (it) {
-                            choosePdf = false
-                            prefs.edit().putBoolean("choose_pdf", false).apply()
-                        }
-                        prefs.edit().putBoolean("choose_zip", it).apply()
-                    })
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Choose Input PDF")
-                    Switch(checked = choosePdf, onCheckedChange = {
-                        choosePdf = it
-                        if (it) {
-                            chooseZip = false
-                            prefs.edit().putBoolean("choose_zip", false).apply()
-                        }
-                        prefs.edit().putBoolean("choose_pdf", it).apply()
-                    })
-                }
-
-                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Concurrent Local Tasks", style = MaterialTheme.typography.bodyMedium)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(1, 2, 3, 4).forEach { count ->
-                            val isSelected = maxConcurrent == count
-                            OutlinedButton(
-                                onClick = {
-                                    maxConcurrent = count
-                                    prefs.edit().putInt("max_concurrent_tasks", count).apply()
-                                },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                    contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // 1. Appearance & Alerts
+                    SectionCard(title = "Appearance & Alerts") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Dark Mode", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "Switch light / dark theme",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            ) {
-                                Text("$count")
+                            }
+                            Switch(checked = isDarkTheme, onCheckedChange = onThemeChange)
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Notification Sound", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "Play chime when tasks complete",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(checked = soundEnabled, onCheckedChange = {
+                                soundEnabled = it
+                                prefs.edit().putBoolean("sound_enabled", it).apply()
+                            })
+                        }
+                    }
+
+                    // 2. Local Input & Performance
+                    SectionCard(title = "Local Input & Performance") {
+                        Text(
+                            "Input Source Type",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val currentInputMode = when {
+                                chooseZip -> "ZIP"
+                                choosePdf -> "PDF"
+                                else -> "Folder"
+                            }
+                            listOf("Folder", "ZIP", "PDF").forEach { mode ->
+                                FilterChip(
+                                    selected = currentInputMode == mode,
+                                    onClick = {
+                                        chooseZip = (mode == "ZIP")
+                                        choosePdf = (mode == "PDF")
+                                        prefs.edit()
+                                            .putBoolean("choose_zip", chooseZip)
+                                            .putBoolean("choose_pdf", choosePdf)
+                                            .apply()
+                                    },
+                                    label = {
+                                        Text(
+                                            mode,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Concurrent Local Tasks", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "Max simultaneous ZIP/Folder jobs (1–10)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            StatusBadge(
+                                text = "${maxConcurrent}x",
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        Slider(
+                            value = maxConcurrent.coerceIn(1, 10).toFloat(),
+                            onValueChange = { v ->
+                                val c = v.toInt().coerceIn(1, 10)
+                                maxConcurrent = c
+                                prefs.edit().putInt("max_concurrent_tasks", c).apply()
+                            },
+                            valueRange = 1f..10f,
+                            steps = 8,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(1, 2, 4, 6, 10).forEach { count ->
+                                val isSelected = maxConcurrent == count
+                                OutlinedButton(
+                                    onClick = {
+                                        maxConcurrent = count
+                                        prefs.edit().putInt("max_concurrent_tasks", count).apply()
+                                    },
+                                    modifier = Modifier.weight(1f).height(34.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(0.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                        contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                    )
+                                ) {
+                                    Text("$count", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                }
                             }
                         }
                     }
-                }
 
-                HorizontalDivider()
-
-                Text("Manage Patches", style = MaterialTheme.typography.titleMedium)
-                Button(
-                    onClick = { patchImportLauncher.launch(arrayOf("*/*")) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Import Patch (.asp)")
-                }
-
-                if (installedPatches.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        installedPatches.forEach { patch ->
-                            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                    // 3. Custom Patches (Collapsible)
+                    SectionCard(
+                        title = "Custom Patches (.asp)",
+                        subtitle = "${installedPatches.size} installed",
+                        trailing = {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilledTonalButton(
+                                    onClick = { patchImportLauncher.launch(arrayOf("*/*")) },
+                                    modifier = Modifier.height(34.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(patch.name, style = MaterialTheme.typography.bodyMedium)
-                                        Text("Type: ${patch.type}", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                                    Text("Import", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                }
+                                if (installedPatches.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = { patchesExpanded = !patchesExpanded },
+                                        modifier = Modifier.height(34.dp),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(
+                                            if (patchesExpanded) "Hide ▲" else "View ▼",
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        OutlinedButton(
-                                            onClick = { patchImportLauncher.launch(arrayOf("*/*")) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                }
+                            }
+                        }
+                    ) {
+                        if (installedPatches.isEmpty()) {
+                            Text(
+                                "No custom patches installed.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (patchesExpanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                installedPatches.forEach { patch ->
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text("Reupload", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                        Button(
-                                            onClick = {
-                                                PatchManager.deletePatch(context, patch.id)
-                                                installedPatches = PatchManager.loadAll(context)
-                                                Toast.makeText(context, "Patch deleted", Toast.LENGTH_SHORT).show()
-                                                onTemplatesImported()
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color.Red),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                        ) {
-                                            Text("Delete", style = MaterialTheme.typography.labelSmall)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    patch.name,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    "Type: ${patch.type}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                OutlinedButton(
+                                                    onClick = { patchImportLauncher.launch(arrayOf("*/*")) },
+                                                    modifier = Modifier.height(32.dp),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                                ) {
+                                                    Text("Update", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        PatchManager.deletePatch(context, patch.id)
+                                                        installedPatches = PatchManager.loadAll(context)
+                                                        Toast.makeText(context, "Patch deleted", Toast.LENGTH_SHORT).show()
+                                                        onTemplatesImported()
+                                                    },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Close,
+                                                        contentDescription = "Delete Patch",
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                HorizontalDivider()
+                    // 4. Storage & Templates
+                    SectionCard(title = "Storage & Templates") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("App Cache", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    cacheSize,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    context.cacheDir.deleteRecursively()
+                                    cacheSize = "0.00 MB"
+                                    Toast.makeText(context, "Cache Cleared", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.height(36.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                            ) {
+                                Text("Clear Cache", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                            }
+                        }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Cache: $cacheSize")
-                    Button(onClick = {
-                        context.cacheDir.deleteRecursively()
-                        cacheSize = "0.00 MB"
-                        Toast.makeText(context, "Cache Cleared", Toast.LENGTH_SHORT).show()
-                    }) {
-                        Text("Clear")
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = { exportLauncher.launch("stitch_templates.json") },
+                                modifier = Modifier.weight(1f).height(38.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Text("Export Templates", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = { importLauncher.launch(arrayOf("application/json")) },
+                                modifier = Modifier.weight(1f).height(38.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Text("Import Templates", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
 
-                HorizontalDivider()
-
-                Button(
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://parlor.astralscans.site/donasi.html"))
-                        context.startActivity(intent)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F))
+                // Footer actions
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Donate Me ❤️")
-                }
-
-                Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth()) {
-                     Button(onClick = { exportLauncher.launch("stitch_templates.json") }) { Text("Export Tmpl") }
-                     Button(onClick = { importLauncher.launch(arrayOf("application/json")) }) { Text("Import Tmpl") }
-                }
-
-                Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                    Text("Close")
+                    Button(
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://parlor.astralscans.site/donasi.html"))
+                            context.startActivity(intent)
+                        },
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                    ) {
+                        Text("Donate ❤️", fontSize = 13.sp, color = Color.White, maxLines = 1, softWrap = false)
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                    ) {
+                        Text("Done", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
@@ -1079,254 +1361,377 @@ fun StitchSettingsUI(
     var newTemplateName by remember { mutableStateOf("") }
     var expandedTemplates by remember { mutableStateOf(false) }
     var expandedMode by remember { mutableStateOf(false) }
-    var expandedFileName by remember { mutableStateOf(false) }
-    var expandedDetectionSettings by remember { mutableStateOf(false) }
+    var expandedAdvanced by remember { mutableStateOf(false) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Stitch Mode: ")
-                Spacer(Modifier.width(8.dp))
-                Box {
-                    val modeText = when (splitMode) {
-                        1 -> "Direct (Fixed)"
-                        2 -> "Super Smart"
-                        3 -> "Manganism"
-                        else -> "Smart (Legacy)"
+    val modeText = when (splitMode) {
+        1 -> "Direct (Fixed)"
+        2 -> "Super Smart"
+        3 -> "Manganism"
+        else -> "Smart (Legacy)"
+    }
+
+    val widthSummary = when (widthEnforce) {
+        0 -> "Original"
+        1 -> "Min Width"
+        else -> "${customWidth}px"
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Core Stitching & Output Card
+        SectionCard(title = "Stitching & Output") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1.1f)) {
+                    OutlinedButton(
+                        onClick = { expandedMode = true },
+                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            Text(
+                                "Stitch Mode",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                modeText,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    OutlinedButton(onClick = { expandedMode = true }) { Text(modeText) }
                     DropdownMenu(expanded = expandedMode, onDismissRequest = { expandedMode = false }) {
-                        DropdownMenuItem(text = { Text("Smart (Legacy)") }, onClick = { onSplitMode(0); expandedMode = false })
                         DropdownMenuItem(text = { Text("Super Smart") }, onClick = { onSplitMode(2); expandedMode = false })
+                        DropdownMenuItem(text = { Text("Smart (Legacy)") }, onClick = { onSplitMode(0); expandedMode = false })
                         DropdownMenuItem(text = { Text("Direct (Fixed)") }, onClick = { onSplitMode(1); expandedMode = false })
                         DropdownMenuItem(text = { Text("Manganism") }, onClick = { onSplitMode(3); expandedMode = false })
                     }
                 }
-            }
-        }
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text("Low RAM")
-            Switch(checked = lowRam, onCheckedChange = onLowRam)
-        }
-
-        OutlinedTextField(
-            value = splitHeight,
-            onValueChange = { onSplitH(it.filter { ch -> ch.isDigit() }) },
-            label = { Text("Split Height") },
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.horizontalScroll(rememberScrollState())
-        ) {
-            Text("Output")
-            Spacer(Modifier.width(8.dp))
-            listOf(".png", ".jpg", ".webp", ".avif").forEach { t ->
-                FilterChip(selected = outputType == t, onClick = { onOutT(t) }, label = { Text(t) })
-                Spacer(Modifier.width(8.dp))
-            }
-        }
-
-        if (outputType == ".jpg" || outputType == ".webp" || outputType == ".avif") {
-            Column {
-                Text("Quality: $quality%")
-                Slider(
-                    value = quality.toFloat(),
-                    onValueChange = { onQuality(it.toInt()) },
-                    valueRange = 50f..100f,
-                    steps = 49
+                OutlinedTextField(
+                    value = splitHeight,
+                    onValueChange = { onSplitH(it.filter { ch -> ch.isDigit() }) },
+                    label = { Text("Split Height (px)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
                 )
             }
-        }
 
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expandedFileName = !expandedFileName }
-                    .padding(vertical = 4.dp)
-            ) {
-                Column {
-                    Text("Custom Filename", style = MaterialTheme.typography.bodyLarge)
-                    if (!expandedFileName && customFileName.isNotEmpty()) {
-                        Text(
-                            customFileName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "Output Format",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                ) {
+                    listOf(".png", ".jpg", ".webp", ".avif").forEach { t ->
+                        FilterChip(
+                            selected = outputType == t,
+                            onClick = { onOutT(t) },
+                            label = { Text(t.uppercase(Locale.ROOT).removePrefix("."), maxLines = 1, softWrap = false) }
                         )
                     }
                 }
-                Text(if (expandedFileName) "▲" else "▼")
             }
-            if (expandedFileName) {
+
+            if (outputType == ".jpg" || outputType == ".webp" || outputType == ".avif") {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Quality",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        StatusBadge(
+                            text = "$quality%",
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                    Slider(
+                        value = quality.toFloat(),
+                        onValueChange = { onQuality(it.toInt()) },
+                        valueRange = 50f..100f,
+                        steps = 49
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "Packaging",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    PackagingOption.values().forEach { opt ->
+                        FilterChip(
+                            selected = packaging == opt,
+                            onClick = { onPack(opt) },
+                            label = { Text(opt.name, maxLines = 1, softWrap = false) }
+                        )
+                    }
+                }
+            }
+
+            if (packaging == PackagingOption.ZIP) {
+                OutlinedTextField(
+                    value = zipPassword,
+                    onValueChange = onZipPass,
+                    label = { Text("ZIP Password (Optional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    singleLine = true
+                )
+            }
+
+            if (packaging == PackagingOption.PDF) {
+                OutlinedTextField(
+                    value = pdfPassword,
+                    onValueChange = onPdfPass,
+                    label = { Text("PDF Password (Optional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    singleLine = true
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = skipStitching, onCheckedChange = onSkipStitching)
+                    Text("Skip Stitching (PDF only)", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+
+            if (showPreCheckManual) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (preCheckManualEnabled) 1f else 0.5f)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Pre-check Manual", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Inspect & adjust cut lines before saving",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preCheckManual,
+                        onCheckedChange = onPreCheckManual,
+                        enabled = preCheckManualEnabled
+                    )
+                }
+            }
+        }
+
+        // Collapsible Advanced Settings Card
+        SectionCard(
+            title = "Advanced Settings",
+            subtitle = "Width: $widthSummary • Sens: $sensitivity • Step: $scanStep" + if (lowRam) " • Low RAM" else "",
+            trailing = {
+                OutlinedButton(
+                    onClick = { expandedAdvanced = !expandedAdvanced },
+                    modifier = Modifier.height(32.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                ) {
+                    Text(
+                        if (expandedAdvanced) "Hide ▲" else "Show ▼",
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        ) {
+            if (expandedAdvanced) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Low RAM Mode", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Lower concurrency & buffer for older devices",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = lowRam, onCheckedChange = onLowRam)
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Width Enforcement",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val widthLabels = listOf(0 to "Original", 1 to "Min", 2 to "Custom")
+                        widthLabels.forEach { (w, lbl) ->
+                            FilterChip(
+                                selected = widthEnforce == w,
+                                onClick = { onWidthEn(w) },
+                                label = { Text(lbl, maxLines = 1, softWrap = false) }
+                            )
+                        }
+                    }
+                    if (widthEnforce == 2) {
+                        OutlinedTextField(
+                            value = customWidth,
+                            onValueChange = { onCustW(it.filter { ch -> ch.isDigit() }) },
+                            label = { Text("Custom Width (px)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
                 OutlinedTextField(
                     value = customFileName,
                     onValueChange = onFileN,
                     label = { Text("Custom Filename ({num}.{ext})") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-            }
-        }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Width: ")
-            listOf(0, 1, 2).forEach { w ->
-                FilterChip(selected = widthEnforce == w, onClick = { onWidthEn(w) }, label = { Text("$w") })
-                Spacer(Modifier.width(4.dp))
-            }
-        }
-
-        if (widthEnforce == 2) {
-            OutlinedTextField(
-                value = customWidth,
-                onValueChange = { onCustW(it.filter { ch -> ch.isDigit() }) },
-                label = { Text("Custom Width") }
-            )
-        }
-
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expandedDetectionSettings = !expandedDetectionSettings }
-                    .padding(vertical = 4.dp)
-            ) {
-                Column {
-                    Text("Detection Settings (Sens / Ignore Px / Step)", style = MaterialTheme.typography.bodyLarge)
-                    if (!expandedDetectionSettings) {
-                        Text(
-                            "Sens: $sensitivity | Ignore: $ignorable | Step: $scanStep",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Text(if (expandedDetectionSettings) "▲" else "▼")
-            }
-            if (expandedDetectionSettings) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(top = 4.dp)
-                ) {
+                Text(
+                    "Gutter Detection",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = sensitivity,
                         onValueChange = { onSens(it.filter { ch -> ch.isDigit() }) },
                         label = { Text("Sens.") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
                         value = ignorable,
                         onValueChange = { onIgn(it.filter { ch -> ch.isDigit() }) },
                         label = { Text("Ignore Px") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
                         value = scanStep,
                         onValueChange = { onScan(it.filter { ch -> ch.isDigit() }) },
                         label = { Text("Step") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Pack:")
-            Spacer(Modifier.width(4.dp))
-            PackagingOption.values().forEach { opt ->
-                FilterChip(
-                    selected = packaging == opt,
-                    onClick = { onPack(opt) },
-                    label = { Text(opt.name) }
-                )
-                Spacer(Modifier.width(4.dp))
-            }
-        }
-
-        if (packaging == PackagingOption.ZIP) {
-            OutlinedTextField(
-                value = zipPassword,
-                onValueChange = onZipPass,
-                label = { Text("ZIP Password (Optional)") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-        }
-
-        if (packaging == PackagingOption.PDF) {
-            OutlinedTextField(
-                value = pdfPassword,
-                onValueChange = onPdfPass,
-                label = { Text("PDF Password (Optional)") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = skipStitching, onCheckedChange = onSkipStitching)
-                Text("Skip Stitching")
-            }
-        }
-
-        if (showPreCheckManual) {
+        // Templates Card
+        SectionCard(title = "Preset Template") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (preCheckManualEnabled) 1f else 0.5f)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Checkbox(
-                    checked = preCheckManual,
-                    onCheckedChange = onPreCheckManual,
-                    enabled = preCheckManualEnabled
-                )
-                Text(
-                    text = "Pre-check Manual",
-                    color = if (preCheckManualEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                )
-            }
-        }
-
-        HorizontalDivider()
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Box(Modifier.weight(1f)) {
-                OutlinedButton(onClick = { expandedTemplates = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text(currentTemplate?.name ?: "Default Settings")
-                }
-                DropdownMenu(expanded = expandedTemplates, onDismissRequest = { expandedTemplates = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Default Settings") },
-                        onClick = { onLoadTemplate(null); expandedTemplates = false }
-                    )
-                    availableTemplates.forEach { t ->
-                        DropdownMenuItem(
-                            text = {
-                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                    Text(t.name)
-                                    Text("X", color = Color.Red, modifier = Modifier.clickable {
-                                        onDeleteTemplate(t)
-                                    })
-                                }
-                            },
-                            onClick = { onLoadTemplate(t); expandedTemplates = false }
+                Box(Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { expandedTemplates = true },
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                    ) {
+                        Text(
+                            text = currentTemplate?.name ?: "Default Settings",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                    DropdownMenu(expanded = expandedTemplates, onDismissRequest = { expandedTemplates = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Default Settings") },
+                            onClick = { onLoadTemplate(null); expandedTemplates = false }
+                        )
+                        availableTemplates.forEach { t ->
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(t.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = "Delete Template",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp).clickable { onDeleteTemplate(t) }
+                                        )
+                                    }
+                                },
+                                onClick = { onLoadTemplate(t); expandedTemplates = false }
+                            )
+                        }
+                    }
+                }
+                FilledTonalButton(
+                    onClick = { showSaveDialog = true },
+                    modifier = Modifier.height(42.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+                ) {
+                    Text("Save", maxLines = 1, softWrap = false)
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = { showSaveDialog = true }) { Text("Save") }
         }
 
         if (showSaveDialog) {
             AlertDialog(
                 onDismissRequest = { showSaveDialog = false },
                 title = { Text("Save Template") },
-                text = { OutlinedTextField(value = newTemplateName, onValueChange = { newTemplateName = it }, label = { Text("Template Name") }) },
+                text = {
+                    OutlinedTextField(
+                        value = newTemplateName,
+                        onValueChange = { newTemplateName = it },
+                        label = { Text("Template Name") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                },
                 confirmButton = {
                     Button(onClick = {
                         if (newTemplateName.isNotBlank()) {
@@ -1336,7 +1741,7 @@ fun StitchSettingsUI(
                         }
                     }) { Text("Save") }
                 },
-                dismissButton = { Button(onClick = { showSaveDialog = false }) { Text("Cancel") } }
+                dismissButton = { OutlinedButton(onClick = { showSaveDialog = false }) { Text("Cancel") } }
             )
         }
     }
@@ -1410,7 +1815,12 @@ fun StitchTab(
     var quality by remember { mutableIntStateOf(100) }
     var pdfPassword by remember { mutableStateOf("") }
     var zipPassword by remember { mutableStateOf("") }
-    var skipStitching by remember { mutableStateOf(prefs.getBoolean("skip_stitching", false)) }
+    var skipStitching by remember {
+        mutableStateOf(
+            if (prefs.contains("local_skip_stitching")) prefs.getBoolean("local_skip_stitching", false)
+            else prefs.getBoolean("skip_stitching", false)
+        )
+    }
     var preCheckManual by remember { mutableStateOf(prefs.getBoolean("pre_check_manual", false)) }
 
     val isMultipleZip = chooseZip && inputUris.size > 1
@@ -1522,7 +1932,7 @@ fun StitchTab(
             quality = s.optInt("quality", 100)
             pdfPassword = s.optString("pdfPassword", "")
             zipPassword = s.optString("zipPassword", "")
-            skipStitching = s.optBoolean("skipStitching", prefs.getBoolean("skip_stitching", false))
+            skipStitching = s.optBoolean("skipStitching", prefs.getBoolean("local_skip_stitching", false))
             preCheckManual = s.optBoolean("preCheckManual", prefs.getBoolean("pre_check_manual", false))
         } else {
             splitHeight = "5000"
@@ -1539,7 +1949,7 @@ fun StitchTab(
             quality = 100
             pdfPassword = ""
             zipPassword = ""
-            skipStitching = prefs.getBoolean("skip_stitching", false)
+            skipStitching = prefs.getBoolean("local_skip_stitching", false)
             preCheckManual = prefs.getBoolean("pre_check_manual", false)
         }
     }
@@ -1548,58 +1958,95 @@ fun StitchTab(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (chooseZip) {
-                Button(onClick = { pickZipInput.launch(arrayOf("application/zip", "application/x-zip-compressed")) }, enabled = !isProcessing) {
-                    Text("Select ZIP")
+        SectionCard(title = "Input & Output") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                val inputLabel = when {
+                    chooseZip -> "Select ZIP"
+                    choosePdf -> "Select PDF"
+                    else -> "Input Folder"
                 }
-            } else if (choosePdf) {
-                Button(onClick = { pickPdfInput.launch(arrayOf("application/pdf")) }, enabled = !isProcessing) {
-                    Text("Select PDF")
+                Button(
+                    onClick = {
+                        when {
+                            chooseZip -> pickZipInput.launch(arrayOf("application/zip", "application/x-zip-compressed"))
+                            choosePdf -> pickPdfInput.launch(arrayOf("application/pdf"))
+                            else -> pickInput.launch(null)
+                        }
+                    },
+                    enabled = !isProcessing,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.height(40.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+                ) {
+                    Text(inputLabel, fontSize = 13.sp, maxLines = 1, softWrap = false)
                 }
-            } else {
-                Button(onClick = { pickInput.launch(null) }, enabled = !isProcessing) {
-                    Text("Select Input Folder")
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 2
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                FilledTonalButton(
+                    onClick = { pickOutput.launch(null) },
+                    enabled = !isProcessing,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.height(40.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+                ) {
+                    Text("Output Folder", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                }
+                Text(
+                    text = if (outputUri != null) {
+                        DocumentFile.fromTreeUri(context, outputUri!!)?.name ?: "Selected"
+                    } else {
+                        if (chooseZip || choosePdf) "Downloads/AstralStitch" else "Same as Input"
+                    },
+                    modifier = Modifier.weight(1f),
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (outputUri != null) {
+                    IconButton(
+                        onClick = { outputUri = null },
+                        enabled = !isProcessing,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Clear Output Folder",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
-             Spacer(Modifier.width(8.dp))
-             Text(
-                 text = statusText,
-                 modifier = Modifier.weight(1f),
-                 overflow = TextOverflow.Ellipsis,
-                 maxLines = 2
-             )
-        }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = { pickOutput.launch(null) }, enabled = !isProcessing) { Text("Select Output Folder") }
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = if (outputUri != null) {
-                    DocumentFile.fromTreeUri(context, outputUri!!)?.name ?: "Selected"
-                } else {
-                    if (chooseZip || choosePdf) "Downloads/AstralStitch" else "Same as Input"
-                },
-                modifier = Modifier.weight(1f),
-                overflow = TextOverflow.Ellipsis,
-                maxLines = 1,
-                style = MaterialTheme.typography.bodySmall
-            )
-            if (outputUri != null) {
-                IconButton(onClick = { outputUri = null }, enabled = !isProcessing) {
-                    Icon(Icons.Default.Close, contentDescription = "Clear Output Folder", tint = Color.Red)
-                }
+            if (isProcessing) {
+                ModernProgressBar(
+                    progress = progress,
+                    label = statusText,
+                    height = 9.dp
+                )
             }
         }
-
-        if (isProcessing) {
-            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-        }
-
-        HorizontalDivider()
 
         StitchSettingsUI(
             splitHeight, { splitHeight = it },
@@ -1618,7 +2065,7 @@ fun StitchTab(
             zipPassword, { zipPassword = it },
             skipStitching, {
                 skipStitching = it
-                prefs.edit().putBoolean("skip_stitching", it).apply()
+                prefs.edit().putBoolean("local_skip_stitching", it).apply()
             },
             preCheckManual, {
                 preCheckManual = it
@@ -1631,10 +2078,9 @@ fun StitchTab(
             ::applyTemplate, ::saveTemplate, ::deleteTemplate
         )
 
-        HorizontalDivider()
-
         Button(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(12.dp),
             onClick = {
                 if (inputUris.isEmpty()) {
                     val msg = if (chooseZip) {
@@ -1965,7 +2411,12 @@ fun BatoTab(
     var kaganeStatusMsg by remember { mutableStateOf<String?>(null) }
 
     var autoRetry by remember { mutableStateOf(true) }
-    var skipStitching by remember { mutableStateOf(prefs.getBoolean("skip_stitching", false)) }
+    var skipStitching by remember {
+        mutableStateOf(
+            if (prefs.contains("rawloader_skip_stitching")) prefs.getBoolean("rawloader_skip_stitching", false)
+            else prefs.getBoolean("skip_stitching", false)
+        )
+    }
     var showScraperDialog by remember { mutableStateOf(false) }
     var scraperUrl by remember { mutableStateOf("") }
     var scraperScript by remember { mutableStateOf("") }
@@ -2092,7 +2543,7 @@ fun BatoTab(
             quality = s.optInt("quality", 100)
             pdfPassword = s.optString("pdfPassword", "")
             zipPassword = s.optString("zipPassword", "")
-            skipStitching = s.optBoolean("skipStitching", prefs.getBoolean("skip_stitching", false))
+            skipStitching = s.optBoolean("skipStitching", prefs.getBoolean("rawloader_skip_stitching", false))
         } else {
             splitHeight = "5000"
             outputType = ".png"
@@ -2108,7 +2559,7 @@ fun BatoTab(
             quality = 100
             pdfPassword = ""
             zipPassword = ""
-            skipStitching = prefs.getBoolean("skip_stitching", false)
+            skipStitching = prefs.getBoolean("rawloader_skip_stitching", false)
         }
     }
 
@@ -2227,30 +2678,108 @@ fun BatoTab(
 
     @Composable
     fun QueueItemRow(item: QueueItem, onDelete: (String) -> Unit, onRetry: (String) -> Unit, onPause: (String) -> Unit) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(8.dp)) {
-                Text(item.title, style = MaterialTheme.typography.bodyMedium)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text(item.status.uppercase(), style = MaterialTheme.typography.labelSmall,
-                         color = if (item.status == "failed") Color.Red else Color.Unspecified)
-                    Row {
-                        if (item.status == "downloading" || item.status == "stitching") {
-                            IconButton(onClick = { onPause(item.id) }, modifier = Modifier.size(32.dp)) { Icon(PauseIcon, contentDescription="Pause") }
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        if (item.status == "paused") {
-                            Button(onClick = { onRetry(item.id) }, modifier = Modifier.height(32.dp)) { Text("Resume", style = MaterialTheme.typography.labelSmall) }
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        if (item.status == "failed") {
-                            Button(onClick = { onRetry(item.id) }, modifier = Modifier.height(32.dp)) { Text("Retry", style = MaterialTheme.typography.labelSmall) }
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        IconButton(onClick = { onDelete(item.id) }, modifier = Modifier.size(32.dp)) { Text("X") }
+        val statusLower = item.status.lowercase(Locale.ROOT)
+        val (badgeBg, badgeFg) = when (statusLower) {
+            "done" -> Color(0xFF16A34A).copy(alpha = 0.16f) to Color(0xFF22C55E)
+            "failed" -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+            "downloading", "unscrambling", "stitching" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+            "paused" -> Color(0xFFD97706).copy(alpha = 0.16f) to Color(0xFFF59E0B)
+            else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        val isActiveState = statusLower == "downloading" || statusLower == "unscrambling" || statusLower == "stitching"
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 1.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    IconButton(
+                        onClick = { onDelete(item.id) },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Remove from queue",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
-                if (item.status == "downloading" || item.status == "unscrambling" || item.status == "stitching") {
-                    LinearProgressIndicator(progress = { item.progress.toFloat() }, modifier = Modifier.fillMaxWidth())
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    StatusBadge(
+                        text = item.status.uppercase(Locale.ROOT),
+                        containerColor = badgeBg,
+                        contentColor = badgeFg
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (statusLower == "downloading" || statusLower == "stitching") {
+                            FilledTonalIconButton(
+                                onClick = { onPause(item.id) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(PauseIcon, contentDescription = "Pause", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        if (statusLower == "paused") {
+                            FilledTonalButton(
+                                onClick = { onRetry(item.id) },
+                                modifier = Modifier.height(30.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                            ) {
+                                Text("Resume", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                            }
+                        }
+                        if (statusLower == "failed") {
+                            FilledTonalButton(
+                                onClick = { onRetry(item.id) },
+                                modifier = Modifier.height(30.dp),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                            ) {
+                                Text("Retry", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+
+                if (isActiveState) {
+                    ModernProgressBar(
+                        progress = item.progress.toFloat().coerceIn(0f, 1f),
+                        label = when (statusLower) {
+                            "downloading" -> "Downloading"
+                            "unscrambling" -> "Unscrambling"
+                            else -> "Stitching"
+                        },
+                        height = 7.dp
+                    )
                 }
             }
         }
@@ -3902,17 +4431,26 @@ fun BatoTab(
             Text("Output folder is mandatory for Rawloader!", color = Color.Red, style = MaterialTheme.typography.labelSmall)
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = autoRetry, onCheckedChange = { autoRetry = it })
-                Text("Auto Retry")
+        SectionCard(title = "Rawloader Options") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Auto Retry Failed Chapters", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = autoRetry, onCheckedChange = { autoRetry = it })
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = skipStitching, onCheckedChange = {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Skip Stitching (Rawloader)", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = skipStitching, onCheckedChange = {
                     skipStitching = it
-                    prefs.edit().putBoolean("skip_stitching", it).apply()
+                    prefs.edit().putBoolean("rawloader_skip_stitching", it).apply()
                 })
-                Text("Skip Stitching")
             }
         }
         StitchSettingsUI(
@@ -3932,7 +4470,7 @@ fun BatoTab(
             zipPassword = zipPassword, onZipPass = { zipPassword = it },
             skipStitching = skipStitching, onSkipStitching = {
                 skipStitching = it
-                prefs.edit().putBoolean("skip_stitching", it).apply()
+                prefs.edit().putBoolean("rawloader_skip_stitching", it).apply()
             },
             showPreCheckManual = false,
             currentTemplate = currentTemplate,
@@ -3941,32 +4479,84 @@ fun BatoTab(
             onSaveTemplate = ::saveTemplate,
             onDeleteTemplate = ::deleteTemplate
         )
-        HorizontalDivider()
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text("Queue (${queueItems.size})")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                 Button(onClick = { scope.launch(Dispatchers.IO) { BatoEngine.clearCompleted(context.cacheDir) } }) { Text("Clear Done") }
-            }
-        }
-        Button(
-            modifier = Modifier.fillMaxWidth(),
-            onClick = { isProcessorRunning = !isProcessorRunning },
-            enabled = rawloaderOutputUri != null,
-            colors = ButtonDefaults.buttonColors(containerColor = if(isProcessorRunning) Color.Red else Color(0xFF4CAF50))
-        ) { Text(if (isProcessorRunning) "STOP QUEUE" else "START QUEUE") }
 
-        LazyColumn(
-            modifier = Modifier.height(400.dp).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant),
-            contentPadding = PaddingValues(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        val doneCount = queueItems.count { it.status.equals("done", ignoreCase = true) }
+        val failedCount = queueItems.count { it.status.equals("failed", ignoreCase = true) }
+        val queueSubtitle = buildString {
+            append("${queueItems.size} total")
+            if (doneCount > 0) append(" • $doneCount done")
+            if (failedCount > 0) append(" • $failedCount failed")
+        }
+
+        SectionCard(
+            title = "Queue",
+            subtitle = queueSubtitle,
+            trailing = {
+                FilledTonalButton(
+                    onClick = { scope.launch(Dispatchers.IO) { BatoEngine.clearCompleted(context.cacheDir) } },
+                    enabled = doneCount > 0,
+                    modifier = Modifier.height(34.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                ) {
+                    Text("Clear Done", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                }
+            }
         ) {
-            items(queueItems) { item ->
-                QueueItemRow(
-                    item = item,
-                    onDelete = { id -> scope.launch(Dispatchers.IO) { BatoEngine.removeItem(context.cacheDir, id) } },
-                    onRetry = { id -> scope.launch(Dispatchers.IO) { BatoEngine.retryItem(context.cacheDir, id) } },
-                    onPause = { id -> scope.launch(Dispatchers.IO) { BatoEngine.pauseItem(context.cacheDir, id) } }
+            Button(
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(12.dp),
+                onClick = { isProcessorRunning = !isProcessorRunning },
+                enabled = rawloaderOutputUri != null,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isProcessorRunning) Color(0xFFDC2626) else Color(0xFF16A34A)
                 )
+            ) {
+                Text(
+                    text = if (isProcessorRunning) "STOP QUEUE" else "START QUEUE",
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            if (queueItems.isEmpty()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().height(110.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                        Text(
+                            text = "Queue is empty. Add chapters from a source above.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 420.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                ) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().height(380.dp),
+                        contentPadding = PaddingValues(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(queueItems, key = { it.id }) { item ->
+                            QueueItemRow(
+                                item = item,
+                                onDelete = { id -> scope.launch(Dispatchers.IO) { BatoEngine.removeItem(context.cacheDir, id) } },
+                                onRetry = { id -> scope.launch(Dispatchers.IO) { BatoEngine.retryItem(context.cacheDir, id) } },
+                                onPause = { id -> scope.launch(Dispatchers.IO) { BatoEngine.pauseItem(context.cacheDir, id) } }
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -4220,124 +4810,170 @@ fun ManualTab() {
             }
         }
 
-        HorizontalDivider()
-
-        Text("Opsi Pemotongan", style = MaterialTheme.typography.titleMedium)
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(
-                selected = splitModeOption == "HEIGHT",
-                onClick = { splitModeOption = "HEIGHT" },
-                label = { Text("Height") }
-            )
-            Spacer(Modifier.width(8.dp))
-            FilterChip(
-                selected = splitModeOption == "SPLIT_COUNT",
-                onClick = { splitModeOption = "SPLIT_COUNT" },
-                label = { Text("Split Count") }
-            )
-        }
-
-        if (splitModeOption == "HEIGHT") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = isAutoHeight,
-                    onCheckedChange = { isAutoHeight = it }
+        SectionCard(title = "Opsi Pemotongan") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = splitModeOption == "HEIGHT",
+                    onClick = { splitModeOption = "HEIGHT" },
+                    label = { Text("Height", maxLines = 1, softWrap = false) }
                 )
-                Text("Auto (Initial height sesuai masing-masing gambar input)")
+                FilterChip(
+                    selected = splitModeOption == "SPLIT_COUNT",
+                    onClick = { splitModeOption = "SPLIT_COUNT" },
+                    label = { Text("Split Count", maxLines = 1, softWrap = false) }
+                )
             }
 
-            if (!isAutoHeight) {
-                OutlinedTextField(
-                    value = manualHeightInput,
-                    onValueChange = { manualHeightInput = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Split Height (px)") },
+            if (splitModeOption == "HEIGHT") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
-                )
-            }
-        } else {
-            OutlinedTextField(
-                value = splitCountInput,
-                onValueChange = { splitCountInput = it.filter { ch -> ch.isDigit() } },
-                label = { Text("Split Count (Jumlah potongan)") },
-                modifier = Modifier.fillMaxWidth(),
-                supportingText = { Text("Jumlah gambar input: $inputImageCount") }
-            )
-        }
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto Height", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Initial height sesuai masing-masing gambar input",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = isAutoHeight,
+                        onCheckedChange = { isAutoHeight = it }
+                    )
+                }
 
-        HorizontalDivider()
-
-        Text("Output Format", style = MaterialTheme.typography.titleMedium)
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.horizontalScroll(rememberScrollState())
-        ) {
-            listOf(".png", ".jpg", ".webp", ".avif").forEach { fmt ->
-                FilterChip(
-                    selected = outputFormat == fmt,
-                    onClick = { outputFormat = fmt },
-                    label = { Text(fmt) }
-                )
-                Spacer(Modifier.width(8.dp))
-            }
-        }
-
-        if (outputFormat == ".jpg" || outputFormat == ".webp" || outputFormat == ".avif") {
-            Column {
-                Text("Quality: $quality%")
-                Slider(
-                    value = quality.toFloat(),
-                    onValueChange = { quality = it.toInt() },
-                    valueRange = 50f..100f,
-                    steps = 49
+                if (!isAutoHeight) {
+                    OutlinedTextField(
+                        value = manualHeightInput,
+                        onValueChange = { manualHeightInput = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Split Height (px)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            } else {
+                OutlinedTextField(
+                    value = splitCountInput,
+                    onValueChange = { splitCountInput = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Split Count (Jumlah potongan)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text("Jumlah gambar input: $inputImageCount") }
                 )
             }
         }
 
-        HorizontalDivider()
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Pack:")
-            Spacer(Modifier.width(4.dp))
-            PackagingOption.values().forEach { opt ->
-                FilterChip(
-                    selected = packagingOption == opt,
-                    onClick = { packagingOption = opt },
-                    label = { Text(opt.name) }
+        SectionCard(title = "Output & Packaging") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "Output Format",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.width(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                ) {
+                    listOf(".png", ".jpg", ".webp", ".avif").forEach { fmt ->
+                        FilterChip(
+                            selected = outputFormat == fmt,
+                            onClick = { outputFormat = fmt },
+                            label = { Text(fmt.uppercase(Locale.ROOT).removePrefix("."), maxLines = 1, softWrap = false) }
+                        )
+                    }
+                }
+            }
+
+            if (outputFormat == ".jpg" || outputFormat == ".webp" || outputFormat == ".avif") {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Quality",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        StatusBadge(
+                            text = "$quality%",
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                    Slider(
+                        value = quality.toFloat(),
+                        onValueChange = { quality = it.toInt() },
+                        valueRange = 50f..100f,
+                        steps = 49
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "Packaging",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PackagingOption.values().forEach { opt ->
+                        FilterChip(
+                            selected = packagingOption == opt,
+                            onClick = { packagingOption = opt },
+                            label = { Text(opt.name, maxLines = 1, softWrap = false) }
+                        )
+                    }
+                }
+            }
+
+            if (packagingOption == PackagingOption.ZIP) {
+                OutlinedTextField(
+                    value = zipPassword,
+                    onValueChange = { zipPassword = it },
+                    label = { Text("ZIP Password (Optional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    singleLine = true
+                )
+            }
+
+            if (packagingOption == PackagingOption.PDF) {
+                OutlinedTextField(
+                    value = pdfPassword,
+                    onValueChange = { pdfPassword = it },
+                    label = { Text("PDF Password (Optional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    singleLine = true
+                )
             }
         }
-
-        if (packagingOption == PackagingOption.ZIP) {
-            OutlinedTextField(
-                value = zipPassword,
-                onValueChange = { zipPassword = it },
-                label = { Text("ZIP Password (Optional)") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-        }
-
-        if (packagingOption == PackagingOption.PDF) {
-            OutlinedTextField(
-                value = pdfPassword,
-                onValueChange = { pdfPassword = it },
-                label = { Text("PDF Password (Optional)") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-        }
-
-        HorizontalDivider()
 
         if (isPreparing) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            ModernProgressBar(
+                progress = null,
+                label = "Mempersiapkan gambar...",
+                showPercent = false,
+                height = 8.dp
+            )
         }
 
         Button(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(12.dp),
             onClick = {
                 if (inputUris.isEmpty()) {
                     val msg = if (chooseZip) {

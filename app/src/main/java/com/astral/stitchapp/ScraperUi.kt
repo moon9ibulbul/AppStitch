@@ -9,15 +9,21 @@ import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.viewinterop.AndroidView
+import com.astral.stitchapp.ui.theme.ModernProgressBar
 import org.json.JSONObject
 import org.json.JSONArray
 import java.net.HttpURLConnection
@@ -1515,7 +1521,10 @@ private fun GeckoScraperDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Card(
             modifier = Modifier.fillMaxSize().padding(8.dp),
             shape = MaterialTheme.shapes.large
@@ -1719,64 +1728,109 @@ private fun GeckoScraperDialog(
                     }
                 }
 
-                Column(
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)).padding(8.dp)
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+                    tonalElevation = 4.dp,
+                    shadowElevation = 6.dp
                 ) {
-                    if (totalCount > 0) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (totalCount > 0 || !isScrapeReady) {
                             if (!isScrapeReady && totalCount > 0) {
-                                LinearProgressIndicator(
-                                    progress = { loadedCount.toFloat() / totalCount.toFloat() },
-                                    modifier = Modifier.fillMaxWidth().height(6.dp)
+                                ModernProgressBar(
+                                    progress = loadedCount.toFloat() / totalCount.toFloat(),
+                                    label = "Loading images ($loadedCount/$totalCount)",
+                                    height = 7.dp
                                 )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "Loading images: $loadedCount / $totalCount",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.primary
+                            } else if (!isScrapeReady) {
+                                ModernProgressBar(
+                                    progress = null,
+                                    label = "Detecting viewer images...",
+                                    showPercent = false,
+                                    height = 7.dp
                                 )
-                            } else if (!isScrapeReady && totalCount == 0) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(6.dp))
-                                Spacer(Modifier.height(4.dp))
+                            } else if (totalCount > 0) {
                                 Text(
-                                    text = "Detecting viewer images...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                            } else if (isScrapeReady && totalCount > 0) {
-                                Text(
-                                    text = "All $totalCount images loaded! Ready to scrape.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFF4CAF50)
+                                    text = "✓ All $totalCount images loaded — ready to scrape",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color(0xFF22C55E),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                    }
 
-                    Text(text = status, style = MaterialTheme.typography.bodySmall, maxLines = 2, modifier = Modifier.padding(8.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Close") }
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
 
-                        OutlinedButton(
-                            onClick = {
-                                status = "Reloading page..."
-                                session.reload()
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Reload") }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.weight(0.85f).height(40.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Text(
+                                    text = "Close",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
 
-                        Button(
-                            onClick = {
-                                status = if (isKuaikan) "Generating cookie..." else "Scraping started..."
-                                session.loadUri(buildJsUri(true))
-                            },
-                            enabled = isScrapeReady,
-                            modifier = Modifier.weight(1f)
-                        ) { Text(if (isKuaikan) "Generate Cookie" else "Scrape") }
+                            FilledTonalButton(
+                                onClick = {
+                                    status = "Reloading page..."
+                                    session.reload()
+                                },
+                                modifier = Modifier.weight(0.9f).height(40.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Text(
+                                    text = "Reload",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    status = if (isKuaikan) "Generating cookie..." else "Scraping started..."
+                                    session.loadUri(buildJsUri(true))
+                                },
+                                enabled = isScrapeReady,
+                                modifier = Modifier.weight(if (isKuaikan) 1.4f else 1.15f).height(40.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                            ) {
+                                Text(
+                                    text = if (isKuaikan) "Generate Cookie" else "Scrape",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1818,7 +1872,10 @@ private fun StandardWebViewScraperDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Card(
             modifier = Modifier.fillMaxSize().padding(8.dp),
             shape = MaterialTheme.shapes.large
@@ -1969,66 +2026,111 @@ private fun StandardWebViewScraperDialog(
                     modifier = Modifier.fillMaxSize().padding(bottom = 120.dp)
                 )
 
-                Column(
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)).padding(8.dp)
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+                    tonalElevation = 4.dp,
+                    shadowElevation = 6.dp
                 ) {
-                    if (isMrBlue || totalCount > 0) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isMrBlue || totalCount > 0 || !isScrapeReady) {
                             if (!isScrapeReady && totalCount > 0) {
-                                LinearProgressIndicator(
-                                    progress = { loadedCount.toFloat() / totalCount.toFloat() },
-                                    modifier = Modifier.fillMaxWidth().height(6.dp)
+                                ModernProgressBar(
+                                    progress = loadedCount.toFloat() / totalCount.toFloat(),
+                                    label = "Loading images ($loadedCount/$totalCount)",
+                                    height = 7.dp
                                 )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "Loading images: $loadedCount / $totalCount",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.primary
+                            } else if (!isScrapeReady) {
+                                ModernProgressBar(
+                                    progress = null,
+                                    label = "Detecting viewer images...",
+                                    showPercent = false,
+                                    height = 7.dp
                                 )
-                            } else if (!isScrapeReady && totalCount == 0) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(6.dp))
-                                Spacer(Modifier.height(4.dp))
+                            } else if (totalCount > 0) {
                                 Text(
-                                    text = "Detecting viewer images...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                            } else if (isScrapeReady && totalCount > 0) {
-                                Text(
-                                    text = "All $totalCount images loaded! Ready to scrape.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFF4CAF50)
+                                    text = "✓ All $totalCount images loaded — ready to scrape",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color(0xFF22C55E),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                    }
 
-                    Text(text = status, style = MaterialTheme.typography.bodySmall, maxLines = 2, modifier = Modifier.padding(8.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Close") }
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
 
-                        OutlinedButton(
-                            onClick = {
-                                status = "Reloading page..."
-                                webView?.reload()
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Reload") }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.weight(0.85f).height(40.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Text(
+                                    text = "Close",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
 
-                        Button(
-                            onClick = {
-                                status = "Scraping started..."
-                                webView?.evaluateJavascript(activeScript) {
-                                    webView?.evaluateJavascript("window.runScraper();", null)
-                                }
-                            },
-                            enabled = isScrapeReady,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Scrape") }
+                            FilledTonalButton(
+                                onClick = {
+                                    status = "Reloading page..."
+                                    webView?.reload()
+                                },
+                                modifier = Modifier.weight(0.9f).height(40.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Text(
+                                    text = "Reload",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    status = "Scraping started..."
+                                    webView?.evaluateJavascript(activeScript) {
+                                        webView?.evaluateJavascript("window.runScraper();", null)
+                                    }
+                                },
+                                enabled = isScrapeReady,
+                                modifier = Modifier.weight(1.15f).height(40.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                            ) {
+                                Text(
+                                    text = "Scrape",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -234,6 +234,12 @@ object SmartStitcher {
         val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
         val workerCount = if (lowRam) 2 else minOf(4, cpuCores)
         val channelCapacity = if (lowRam) 1 else 2
+        val lowerOut = finalOutType.lowercase(Locale.ROOT)
+        val bitmapConfig = if (lowerOut == ".jpg" || lowerOut == ".jpeg" || (lowerOut == ".webp" && quality < 100)) {
+            Bitmap.Config.RGB_565
+        } else {
+            Bitmap.Config.ARGB_8888
+        }
 
         for ((inDirStr, outDirStr) in folderPaths) {
             val inDir = File(inDirStr)
@@ -261,6 +267,7 @@ object SmartStitcher {
                     timeStr = timeStr,
                     quality = quality,
                     workerCount = workerCount,
+                    bitmapConfig = bitmapConfig,
                     progressWriter = writer
                 )
             } else {
@@ -281,6 +288,7 @@ object SmartStitcher {
                     quality = quality,
                     workerCount = workerCount,
                     channelCapacity = channelCapacity,
+                    bitmapConfig = bitmapConfig,
                     progressWriter = writer
                 )
             }
@@ -482,7 +490,8 @@ object SmartStitcher {
 
     private class StreamingVirtualCanvas(
         val metas: List<StitchedImageMeta>,
-        private val decodeConcurrency: Int
+        private val decodeConcurrency: Int,
+        private val bitmapConfig: Bitmap.Config = Bitmap.Config.ARGB_8888
     ) : PixelCanvas {
         override val width: Int = if (metas.isEmpty()) 0 else metas.maxOf { it.scaledWidth }
         override val height: Int = if (metas.isEmpty()) 0 else metas.last().endY
@@ -517,8 +526,8 @@ object SmartStitcher {
                 if (again != null && !again.isRecycled) return again
 
                 val meta = metas[index]
-                val decoded = decodeImageFile(meta.file) ?: return null
-                val resized = resizeSingleBitmap(decoded, meta.scaledWidth, meta.scaledHeight)
+                val decoded = decodeImageFile(meta.file, bitmapConfig) ?: return null
+                val resized = resizeSingleBitmap(decoded, meta.scaledWidth, meta.scaledHeight, bitmapConfig)
                 loadedBitmaps[index] = resized
                 return resized
             }
@@ -633,7 +642,7 @@ object SmartStitcher {
         }
 
         override fun extractSlice(x: Int, y: Int, width: Int, height: Int): Bitmap {
-            val slice = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val slice = Bitmap.createBitmap(width, height, bitmapConfig)
             val drawCanvas = Canvas(slice)
             val srcRect = Rect()
             val dstRect = Rect()
@@ -796,14 +805,15 @@ object SmartStitcher {
         timeStr: String,
         quality: Int,
         workerCount: Int,
+        bitmapConfig: Bitmap.Config,
         progressWriter: ProgressWriter
     ) = coroutineScope {
         val sem = Semaphore(workerCount)
         metas.mapIndexed { idx, meta ->
             async(Dispatchers.IO) {
                 sem.withPermit {
-                    val decoded = decodeImageFile(meta.file) ?: return@withPermit
-                    val finalBmp = resizeSingleBitmap(decoded, meta.scaledWidth, meta.scaledHeight)
+                    val decoded = decodeImageFile(meta.file, bitmapConfig) ?: return@withPermit
+                    val finalBmp = resizeSingleBitmap(decoded, meta.scaledWidth, meta.scaledHeight, bitmapConfig)
                     try {
                         val filename = buildFilename(idx + 1, ext, filenameTemplate, parentName, dateStr, timeStr)
                         val outFile = File(outputFolder, filename)
@@ -836,9 +846,10 @@ object SmartStitcher {
         quality: Int,
         workerCount: Int,
         channelCapacity: Int,
+        bitmapConfig: Bitmap.Config,
         progressWriter: ProgressWriter
     ) = coroutineScope {
-        val canvas = StreamingVirtualCanvas(metas, decodeConcurrency = workerCount)
+        val canvas = StreamingVirtualCanvas(metas, decodeConcurrency = workerCount, bitmapConfig = bitmapConfig)
         val maxHeight = canvas.height
         val maxWidth = canvas.width
         if (maxHeight <= 0 || maxWidth <= 0) {
@@ -1012,10 +1023,10 @@ object SmartStitcher {
         return result
     }
 
-    private fun decodeImageFile(file: File): Bitmap? {
+    private fun decodeImageFile(file: File, bitmapConfig: Bitmap.Config = Bitmap.Config.ARGB_8888): Bitmap? {
         return try {
             val options = BitmapFactory.Options().apply {
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inPreferredConfig = bitmapConfig
             }
             val bmp = BitmapFactory.decodeFile(file.absolutePath, options)
             if (bmp != null) return bmp
@@ -1030,7 +1041,12 @@ object SmartStitcher {
         }
     }
 
-    private fun resizeSingleBitmap(img: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
+    private fun resizeSingleBitmap(
+        img: Bitmap,
+        targetWidth: Int,
+        targetHeight: Int,
+        bitmapConfig: Bitmap.Config = Bitmap.Config.ARGB_8888
+    ): Bitmap {
         if (img.width == targetWidth && img.height == targetHeight) return img
         if (targetWidth <= 0 || targetHeight <= 0) return img
 
@@ -1041,7 +1057,7 @@ object SmartStitcher {
             }
             resized
         } else {
-            val resized = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+            val resized = Bitmap.createBitmap(targetWidth, targetHeight, bitmapConfig)
             val drawCanvas = Canvas(resized)
             val srcRect = Rect()
             val dstRect = Rect()
@@ -1661,6 +1677,8 @@ object SmartStitcher {
         out.write(((v ushr 24) and 0xFFL).toInt())
     }
 
+    private val ALREADY_COMPRESSED_EXTS = setOf("jpg", "jpeg", "jfif", "png", "webp", "avif", "jxl")
+
     private fun packZip(sourceDir: File, zipPassword: String? = null): File {
         val zipFile = File(sourceDir.parentFile, "${sourceDir.name}.zip")
         if (zipFile.exists()) zipFile.delete()
@@ -1671,6 +1689,11 @@ object SmartStitcher {
                 files.sortWith(NaturalOrderComparator())
                 for (file in files) {
                     if (file.isFile) {
+                        val ext = file.extension.lowercase(Locale.ROOT)
+                        zos.setLevel(
+                            if (ext in ALREADY_COMPRESSED_EXTS) java.util.zip.Deflater.NO_COMPRESSION
+                            else java.util.zip.Deflater.DEFAULT_COMPRESSION
+                        )
                         val entry = ZipEntry(file.name)
                         zos.putNextEntry(entry)
                         file.inputStream().buffered(65536).use { ins ->
@@ -1686,43 +1709,63 @@ object SmartStitcher {
             var entryCount = 0
             var currentOffset = 0L
             val rnd = java.util.Random()
+            val ioBuf = ByteArray(65536)
 
             FileOutputStream(zipFile).use { fos ->
                 BufferedOutputStream(fos, 65536).use { bos ->
                     for (file in files) {
-                        val uncompressedData = file.readBytes()
-                        val uncompressedSize = uncompressedData.size.toLong()
-
+                        val uncompressedSize = file.length()
                         val crc = java.util.zip.CRC32()
-                        crc.update(uncompressedData)
+                        file.inputStream().buffered(65536).use { ins ->
+                            var n = ins.read(ioBuf)
+                            while (n != -1) {
+                                crc.update(ioBuf, 0, n)
+                                n = ins.read(ioBuf)
+                            }
+                        }
                         val crc32Val = crc.value
 
-                        val baosComp = ByteArrayOutputStream()
-                        val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true)
-                        deflater.setInput(uncompressedData)
-                        deflater.finish()
-                        val buf = ByteArray(16384)
-                        while (!deflater.finished()) {
-                            val count = deflater.deflate(buf)
-                            baosComp.write(buf, 0, count)
-                        }
-                        deflater.end()
-                        val compressedBytes = baosComp.toByteArray()
+                        val ext = file.extension.lowercase(Locale.ROOT)
+                        val useStored = ext in ALREADY_COMPRESSED_EXTS
+                        val method = if (useStored) 0 else 8
+                        var tempDeflatedFile: File? = null
+                        val payloadFile: File
+                        val payloadSize: Long
 
-                        val encHeader = ByteArray(12)
-                        rnd.nextBytes(encHeader)
-                        encHeader[11] = ((crc32Val ushr 24) and 0xFFL).toByte()
-
-                        val crypto = ZipCrypto(zipPassword)
-                        val encryptedData = ByteArray(12 + compressedBytes.size)
-                        for (i in 0 until 12) {
-                            encryptedData[i] = crypto.encryptByte(encHeader[i].toInt() and 0xFF).toByte()
+                        if (useStored) {
+                            payloadFile = file
+                            payloadSize = uncompressedSize
+                        } else {
+                            tempDeflatedFile = File(sourceDir.parentFile, ".tmp_deflate_${System.nanoTime()}")
+                            val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true)
+                            val defBuf = ByteArray(16384)
+                            try {
+                                FileOutputStream(tempDeflatedFile).buffered(65536).use { dOut ->
+                                    file.inputStream().buffered(65536).use { ins ->
+                                        var n = ins.read(ioBuf)
+                                        while (n != -1) {
+                                            deflater.setInput(ioBuf, 0, n)
+                                            while (!deflater.needsInput()) {
+                                                val c = deflater.deflate(defBuf)
+                                                if (c > 0) dOut.write(defBuf, 0, c)
+                                            }
+                                            n = ins.read(ioBuf)
+                                        }
+                                        deflater.finish()
+                                        while (!deflater.finished()) {
+                                            val c = deflater.deflate(defBuf)
+                                            if (c > 0) dOut.write(defBuf, 0, c)
+                                        }
+                                    }
+                                }
+                            } finally {
+                                deflater.end()
+                            }
+                            payloadFile = tempDeflatedFile
+                            payloadSize = tempDeflatedFile.length()
                         }
-                        for (i in compressedBytes.indices) {
-                            encryptedData[12 + i] = crypto.encryptByte(compressedBytes[i].toInt() and 0xFF).toByte()
-                        }
 
-                        val compressedSize = encryptedData.size.toLong()
+                        val compressedSize = 12L + payloadSize
                         val filenameBytes = file.name.toByteArray(Charsets.UTF_8)
                         val dosTime = 0x4B210000L
 
@@ -1730,16 +1773,39 @@ object SmartStitcher {
                         writeInt(bos, 0x04034b50L) // Signature
                         writeShort(bos, 20) // Version needed (2.0)
                         writeShort(bos, 1) // GPBF (Bit 0 = encrypted)
-                        writeShort(bos, 8) // Method = Deflated
+                        writeShort(bos, method) // 0 = Stored, 8 = Deflated
                         writeInt(bos, dosTime) // DOS time/date
                         writeInt(bos, crc32Val) // CRC32
-                        writeInt(bos, compressedSize) // Encrypted compressed size
+                        writeInt(bos, compressedSize) // Encrypted payload size
                         writeInt(bos, uncompressedSize) // Uncompressed size
                         writeShort(bos, filenameBytes.size) // Filename length
                         writeShort(bos, 0) // Extra field length
                         bos.write(filenameBytes)
 
-                        bos.write(encryptedData)
+                        val encHeader = ByteArray(12)
+                        rnd.nextBytes(encHeader)
+                        encHeader[11] = ((crc32Val ushr 24) and 0xFFL).toByte()
+
+                        val crypto = ZipCrypto(zipPassword)
+                        for (i in 0 until 12) {
+                            encHeader[i] = crypto.encryptByte(encHeader[i].toInt() and 0xFF).toByte()
+                        }
+                        bos.write(encHeader)
+
+                        try {
+                            payloadFile.inputStream().buffered(65536).use { pIns ->
+                                var n = pIns.read(ioBuf)
+                                while (n != -1) {
+                                    for (i in 0 until n) {
+                                        ioBuf[i] = crypto.encryptByte(ioBuf[i].toInt() and 0xFF).toByte()
+                                    }
+                                    bos.write(ioBuf, 0, n)
+                                    n = pIns.read(ioBuf)
+                                }
+                            }
+                        } finally {
+                            tempDeflatedFile?.delete()
+                        }
 
                         val lfhSize = 30L + filenameBytes.size + compressedSize
                         currentOffset += lfhSize
@@ -1748,7 +1814,7 @@ object SmartStitcher {
                         writeShort(cdhBuf, 20) // Version made by
                         writeShort(cdhBuf, 20) // Version needed
                         writeShort(cdhBuf, 1) // GPBF (encrypted)
-                        writeShort(cdhBuf, 8) // Deflated
+                        writeShort(cdhBuf, method)
                         writeInt(cdhBuf, dosTime)
                         writeInt(cdhBuf, crc32Val)
                         writeInt(cdhBuf, compressedSize)
