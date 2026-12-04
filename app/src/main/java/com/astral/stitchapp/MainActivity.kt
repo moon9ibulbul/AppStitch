@@ -1140,6 +1140,52 @@ fun SettingsScreen(
                                 }
                             }
                         }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                        var hasDirectAccess by remember { mutableStateOf(StorageHelper.hasAllFilesAccess(context)) }
+                        val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+                        DisposableEffect(lifecycleOwner) {
+                            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                                    hasDirectAccess = StorageHelper.hasAllFilesAccess(context)
+                                }
+                            }
+                            lifecycleOwner.lifecycle.addObserver(observer)
+                            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Direct Storage (Zero-Copy)", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    if (hasDirectAccess) "Instant save without copying from cache" else "Grant All Files Access for instant save",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            if (hasDirectAccess) {
+                                StatusBadge(
+                                    text = "Active",
+                                    containerColor = Color(0xFF16A34A).copy(alpha = 0.16f),
+                                    contentColor = Color(0xFF22C55E)
+                                )
+                            } else {
+                                FilledTonalButton(
+                                    onClick = { StorageHelper.openAllFilesAccessSettings(context) },
+                                    modifier = Modifier.height(34.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Enable", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
                     }
 
                     // 3. Custom Patches (Collapsible)
@@ -1426,6 +1472,38 @@ fun StitchSettingsUI(
                 )
             }
 
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "Width Enforcement",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val widthLabels = listOf(0 to "Original", 1 to "Min", 2 to "Custom")
+                    widthLabels.forEach { (w, lbl) ->
+                        FilterChip(
+                            selected = widthEnforce == w,
+                            onClick = { onWidthEn(w) },
+                            label = { Text(lbl, maxLines = 1, softWrap = false) }
+                        )
+                    }
+                }
+                if (widthEnforce == 2) {
+                    OutlinedTextField(
+                        value = customWidth,
+                        onValueChange = { onCustW(it.filter { ch -> ch.isDigit() }) },
+                        label = { Text("Custom Width (px)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     "Output Format",
@@ -1549,7 +1627,7 @@ fun StitchSettingsUI(
         // Collapsible Advanced Settings Card
         SectionCard(
             title = "Advanced Settings",
-            subtitle = "Width: $widthSummary • Sens: $sensitivity • Step: $scanStep" + if (lowRam) " • Low RAM" else "",
+            subtitle = "Sens: $sensitivity • Ignore: $ignorable • Step: $scanStep" + if (lowRam) " • Low RAM" else "",
             trailing = {
                 OutlinedButton(
                     onClick = { expandedAdvanced = !expandedAdvanced },
@@ -1581,39 +1659,6 @@ fun StitchSettingsUI(
                         )
                     }
                     Switch(checked = lowRam, onCheckedChange = onLowRam)
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        "Width Enforcement",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val widthLabels = listOf(0 to "Original", 1 to "Min", 2 to "Custom")
-                        widthLabels.forEach { (w, lbl) ->
-                            FilterChip(
-                                selected = widthEnforce == w,
-                                onClick = { onWidthEn(w) },
-                                label = { Text(lbl, maxLines = 1, softWrap = false) }
-                            )
-                        }
-                    }
-                    if (widthEnforce == 2) {
-                        OutlinedTextField(
-                            value = customWidth,
-                            onValueChange = { onCustW(it.filter { ch -> ch.isDigit() }) },
-                            label = { Text("Custom Width (px)") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -1961,7 +2006,39 @@ fun StitchTab(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        SectionCard(title = "Input & Output") {
+        var hasDirectAccess by remember { mutableStateOf(StorageHelper.hasAllFilesAccess(context)) }
+        val stitchLifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+        DisposableEffect(stitchLifecycleOwner) {
+            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                    hasDirectAccess = StorageHelper.hasAllFilesAccess(context)
+                }
+            }
+            stitchLifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { stitchLifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+
+        SectionCard(
+            title = "Input & Output",
+            trailing = {
+                if (hasDirectAccess) {
+                    StatusBadge(
+                        text = "Direct Zero-Copy",
+                        containerColor = Color(0xFF16A34A).copy(alpha = 0.16f),
+                        contentColor = Color(0xFF22C55E)
+                    )
+                } else {
+                    OutlinedButton(
+                        onClick = { StorageHelper.openAllFilesAccessSettings(context) },
+                        modifier = Modifier.height(30.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text("Enable Direct", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2098,7 +2175,7 @@ fun StitchTab(
 
                 scope.launch(Dispatchers.IO) {
                     try {
-                        val maxConcurrent = prefs.getInt("max_concurrent_tasks", 1)
+                        val maxConcurrent = prefs.getInt("max_concurrent_tasks", 1).coerceIn(1, 10)
                         val semaphore = Semaphore(maxConcurrent)
                         val totalZipCount = inputUris.size
                         val completedCount = AtomicInteger(0)
@@ -2115,29 +2192,73 @@ fun StitchTab(
                                     }
 
                                     val uniqueTime = "${System.currentTimeMillis()}_${zipIndex}"
-                                    val cacheIn = File(context.cacheDir, "stitch_in_$uniqueTime")
-                                    cacheIn.deleteRecursively(); cacheIn.mkdirs()
-
-                                    if (chooseZip) {
-                                        MainActivity.extractFromZip(context, uri, cacheIn)
-                                    } else if (choosePdf) {
-                                        MainActivity.extractFromPdf(context, uri, cacheIn)
+                                    val directInputDir = if (!chooseZip && !choosePdf) {
+                                        StorageHelper.resolveTreeUriToFile(context, uri)
                                     } else {
-                                        copyFromTree(context, uri, cacheIn)
+                                        null
                                     }
 
-                                    val cacheOutParent = File(context.cacheDir, "stitch_out_$uniqueTime")
+                                    val cacheIn: File? = if (directInputDir == null) {
+                                        File(context.cacheDir, "stitch_in_$uniqueTime").apply {
+                                            deleteRecursively()
+                                            mkdirs()
+                                        }
+                                    } else {
+                                        null
+                                    }
+
+                                    if (cacheIn != null) {
+                                        if (chooseZip) {
+                                            MainActivity.extractFromZip(context, uri, cacheIn)
+                                        } else if (choosePdf) {
+                                            MainActivity.extractFromPdf(context, uri, cacheIn)
+                                        } else {
+                                            copyFromTree(context, uri, cacheIn)
+                                        }
+                                    }
+                                    val actualInputDir = directInputDir ?: cacheIn!!
+
                                     val outputName = if (chooseZip || choosePdf) {
                                         name.substringBeforeLast(".") + " [Stitched]"
                                     } else {
                                         "$name [Stitched]"
                                     }
-                                    cacheOutParent.deleteRecursively(); cacheOutParent.mkdirs()
-                                    val dir = File(cacheOutParent, outputName)
+
+                                    val directOutParent: File? = if (!effectivePreCheckManual) {
+                                        when {
+                                            outputUri != null -> StorageHelper.resolveTreeUriToFile(context, outputUri)
+                                            chooseZip || choosePdf -> StorageHelper.getDirectDownloadsDir(context)
+                                            else -> StorageHelper.resolveTreeUriToFile(context, uri)
+                                        }
+                                    } else {
+                                        null
+                                    }
+                                    val isDirectOutput = directOutParent != null
+
+                                    val cacheOutParent: File? = if (!isDirectOutput) {
+                                        File(context.cacheDir, "stitch_out_$uniqueTime").apply {
+                                            deleteRecursively()
+                                            mkdirs()
+                                        }
+                                    } else {
+                                        null
+                                    }
+
+                                    val outParent = directOutParent ?: cacheOutParent!!
+                                    val dir = File(outParent, outputName)
+                                    if (isDirectOutput && dir.exists()) {
+                                        dir.deleteRecursively()
+                                    }
                                     dir.mkdirs()
 
+                                    val progressScale = when {
+                                        isDirectOutput && packagingOption == PackagingOption.FOLDER -> 1.0f
+                                        isDirectOutput -> 0.92f
+                                        else -> 0.85f
+                                    }
+
                                     val finalPathStr = SmartStitcher.runAsync(
-                                        inputFolder = cacheIn.absolutePath,
+                                        inputFolder = actualInputDir.absolutePath,
                                         splitHeight = splitHeight.toIntOrNull() ?: 5000,
                                         outputFilesType = outputType,
                                         batchMode = false,
@@ -2161,8 +2282,8 @@ fun StitchTab(
                                         quality = quality,
                                         skipStitching = skipStitching,
                                         onProgress = { p, t ->
-                                            val prog = if (t > 0) p.toFloat() / t else 0f
-                                            individualProgress[zipIndex] = prog
+                                            val rawProg = if (t > 0) p.toFloat() / t else 0f
+                                            individualProgress[zipIndex] = (rawProg * progressScale).coerceIn(0f, progressScale)
                                             val currentSum = individualProgress.values.sum()
                                             val overallProg = (completedCount.get() + currentSum) / totalZipCount
                                             scope.launch(Dispatchers.Main) {
@@ -2201,13 +2322,17 @@ fun StitchTab(
                                                 initialCutPositions.add(runY)
                                             }
 
-                                            val downloadsDir = File(
-                                                android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS),
-                                                "AstralStitch"
-                                            )
-                                            downloadsDir.mkdirs()
+                                            val directManualOutParent = when {
+                                                outputUri != null -> StorageHelper.resolveTreeUriToFile(context, outputUri)
+                                                !chooseZip && !choosePdf && inputUris.isNotEmpty() -> StorageHelper.resolveTreeUriToFile(context, inputUris.first())
+                                                else -> StorageHelper.getDirectDownloadsDir(context)
+                                            }
 
-                                            val (targetOutDir, outUriStr) = if (outputUri != null) {
+                                            val (targetOutDir, outUriStr) = if (directManualOutParent != null) {
+                                                val outDir = File(directManualOutParent, dir.name)
+                                                outDir.mkdirs()
+                                                Pair(outDir, null)
+                                            } else if (outputUri != null) {
                                                 val tempParent = File(context.cacheDir, "manual_out_parent_${System.currentTimeMillis()}")
                                                 val tempOutDir = File(tempParent, dir.name)
                                                 tempOutDir.mkdirs()
@@ -2218,8 +2343,12 @@ fun StitchTab(
                                                 tempOutDir.mkdirs()
                                                 Pair(tempOutDir, inputUris.first().toString())
                                             } else {
-                                                val folderName = dir.name
-                                                val outDir = File(downloadsDir, folderName)
+                                                val downloadsDir = File(
+                                                    android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS),
+                                                    "AstralStitch"
+                                                )
+                                                downloadsDir.mkdirs()
+                                                val outDir = File(downloadsDir, dir.name)
                                                 outDir.mkdirs()
                                                 Pair(outDir, null)
                                             }
@@ -2239,7 +2368,10 @@ fun StitchTab(
                                                 context.startActivity(intent)
                                             }
                                         }
-                                    } else {
+                                    } else if (!isDirectOutput) {
+                                        withContext(Dispatchers.Main) {
+                                            statusText = if (totalZipCount > 1) "Saving batch..." else "Saving to output folder..."
+                                        }
                                         val rawFile = File(finalPathStr)
                                         val finalFile = MainActivity.processOutput(rawFile, outputType, packagingOption, quality, pdfPassword.takeIf { it.isNotBlank() }, zipPassword.takeIf { it.isNotBlank() })
 
@@ -2290,8 +2422,8 @@ fun StitchTab(
                                         }
                                     }
 
-                                    cacheIn.deleteRecursively()
-                                    cacheOutParent.deleteRecursively()
+                                    cacheIn?.deleteRecursively()
+                                    cacheOutParent?.deleteRecursively()
 
                                     individualProgress.remove(zipIndex)
                                     val finishedCount = completedCount.incrementAndGet()
@@ -2639,14 +2771,27 @@ fun BatoTab(
                                 val rawFile = File(path)
                                 val file = MainActivity.processOutput(rawFile, outputType, packagingOption, quality, pdfPassword.takeIf { it.isNotBlank() }, zipPassword.takeIf { it.isNotBlank() })
 
-                                if (outputUri != null) {
-                                    val targetTree = DocumentFile.fromTreeUri(context, outputUri)
-                                    if (targetTree != null && file.exists()) {
+                                if (outputUri != null && file.exists()) {
+                                    val directOutDir = StorageHelper.resolveTreeUriToFile(context, outputUri)
+                                    if (directOutDir != null) {
+                                        val destFile = File(directOutDir, file.name)
                                         if (file.isDirectory) {
-                                            copyToTree(context, file, targetTree)
+                                            if (destFile.exists()) destFile.deleteRecursively()
+                                            file.copyRecursively(destFile, overwrite = true)
+                                            file.deleteRecursively()
                                         } else {
-                                            val mime = if(file.extension == "pdf") "application/pdf" else "application/zip"
-                                            copyToTree(context, file, targetTree, mime)
+                                            file.copyTo(destFile, overwrite = true)
+                                            file.delete()
+                                        }
+                                    } else {
+                                        val targetTree = DocumentFile.fromTreeUri(context, outputUri)
+                                        if (targetTree != null) {
+                                            if (file.isDirectory) {
+                                                copyToTree(context, file, targetTree)
+                                            } else {
+                                                val mime = if (file.extension == "pdf") "application/pdf" else "application/zip"
+                                                copyToTree(context, file, targetTree, mime)
+                                            }
                                         }
                                     }
                                 } else {
@@ -4991,20 +5136,31 @@ fun ManualTab() {
 
                 scope.launch(Dispatchers.IO) {
                     try {
-                        val tempInDir = File(context.cacheDir, "manual_input_${System.currentTimeMillis()}")
-                        tempInDir.mkdirs()
-
-                        if (chooseZip) {
-                            inputUris.forEach { u -> MainActivity.extractFromZip(context, u, tempInDir) }
-                        } else if (choosePdf) {
-                            inputUris.forEach { u -> MainActivity.extractFromPdf(context, u, tempInDir) }
+                        val directInDir = if (!chooseZip && !choosePdf && inputUris.size == 1) {
+                            StorageHelper.resolveTreeUriToFile(context, inputUris.first())
                         } else {
-                            inputUris.forEach { u -> copyFromTree(context, u, tempInDir) }
+                            null
                         }
 
-                        val files = tempInDir.listFiles()?.filter { f ->
+                        val sourceDir = if (directInDir != null) {
+                            directInDir
+                        } else {
+                            val tempInDir = File(context.cacheDir, "manual_input_${System.currentTimeMillis()}")
+                            tempInDir.mkdirs()
+
+                            if (chooseZip) {
+                                inputUris.forEach { u -> MainActivity.extractFromZip(context, u, tempInDir) }
+                            } else if (choosePdf) {
+                                inputUris.forEach { u -> MainActivity.extractFromPdf(context, u, tempInDir) }
+                            } else {
+                                inputUris.forEach { u -> copyFromTree(context, u, tempInDir) }
+                            }
+                            tempInDir
+                        }
+
+                        val files = sourceDir.listFiles()?.filter { f ->
                             val ext = f.extension.lowercase(Locale.ROOT)
-                            ext in setOf("png", "jpg", "jpeg", "jfif", "webp", "bmp", "tiff", "tif", "tga", "avif", "jxl")
+                            f.isFile && ext in setOf("png", "jpg", "jpeg", "jfif", "webp", "bmp", "tiff", "tif", "tga", "avif", "jxl")
                         }?.sortedWith(NaturalOrderComparator()) ?: emptyList()
 
                         if (files.isEmpty()) {
@@ -5073,7 +5229,17 @@ fun ManualTab() {
                         }
                         val outputName = if (cleanName.endsWith(" [Stitched]", ignoreCase = true)) cleanName else "$cleanName [Stitched]"
 
-                        val (targetOutDir, outUriStr) = if (outputUri != null) {
+                        val directOutParent = when {
+                            outputUri != null -> StorageHelper.resolveTreeUriToFile(context, outputUri)
+                            !chooseZip && !choosePdf && inputUris.isNotEmpty() -> StorageHelper.resolveTreeUriToFile(context, inputUris.first())
+                            else -> StorageHelper.getDirectDownloadsDir(context)
+                        }
+
+                        val (targetOutDir, outUriStr) = if (directOutParent != null) {
+                            val outDir = File(directOutParent, outputName)
+                            outDir.mkdirs()
+                            Pair(outDir, null)
+                        } else if (outputUri != null) {
                             val tempParent = File(context.cacheDir, "manual_out_parent_${System.currentTimeMillis()}")
                             val tempOutDir = File(tempParent, outputName)
                             tempOutDir.mkdirs()

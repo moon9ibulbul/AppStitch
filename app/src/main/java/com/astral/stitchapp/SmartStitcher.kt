@@ -774,6 +774,22 @@ object SmartStitcher {
         metas
     }
 
+    private fun isJxlFile(file: File): Boolean {
+        if (file.extension.equals("jxl", ignoreCase = true)) return true
+        return try {
+            val header = ByteArray(12)
+            val read = file.inputStream().use { it.read(header) }
+            if (read >= 2 && header[0] == 0xFF.toByte() && header[1] == 0x0A.toByte()) return true
+            if (read >= 12) {
+                val s = String(header, 0, read, Charsets.US_ASCII)
+                if (s.substring(4, 8) == "JXL " || s.contains("ftypjxl")) return true
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun readImageDimensions(file: File): Pair<Int, Int>? {
         return try {
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -781,7 +797,7 @@ object SmartStitcher {
             if (options.outWidth > 0 && options.outHeight > 0) {
                 return Pair(options.outWidth, options.outHeight)
             }
-            if (file.extension.equals("jxl", ignoreCase = true)) {
+            if (isJxlFile(file)) {
                 val bmp = com.awxkee.jxlcoder.JxlCoder.decode(file.readBytes())
                 val dims = Pair(bmp.width, bmp.height)
                 bmp.recycle()
@@ -1031,7 +1047,7 @@ object SmartStitcher {
             val bmp = BitmapFactory.decodeFile(file.absolutePath, options)
             if (bmp != null) return bmp
 
-            if (file.extension.equals("jxl", ignoreCase = true)) {
+            if (isJxlFile(file)) {
                 return com.awxkee.jxlcoder.JxlCoder.decode(file.readBytes())
             }
             null
