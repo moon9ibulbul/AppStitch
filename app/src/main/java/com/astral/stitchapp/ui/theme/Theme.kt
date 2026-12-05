@@ -43,8 +43,8 @@ private val LightColorScheme = lightColorScheme(
     onSurface = Color(0xFF111827),
     surfaceVariant = Color(0xFFEEF0F6),
     onSurfaceVariant = Color(0xFF4B5563),
-    outline = Color(0xFFD1D5DB),
-    outlineVariant = Color(0xFFE5E7EB)
+    outline = Color(0xFF94A3B8),
+    outlineVariant = Color(0xFFCBD5E1)
 )
 
 @Composable
