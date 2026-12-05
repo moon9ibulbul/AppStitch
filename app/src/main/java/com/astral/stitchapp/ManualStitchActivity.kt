@@ -98,6 +98,12 @@ fun DisplayImageItem(
 ) {
     var bitmap by remember(imagePath, targetWidthPx) { mutableStateOf<Bitmap?>(null) }
 
+    DisposableEffect(imagePath, targetWidthPx) {
+        onDispose {
+            bitmap = null
+        }
+    }
+
     LaunchedEffect(imagePath, targetWidthPx) {
         withContext(Dispatchers.IO) {
             val bmp = loadDisplayBitmap(imagePath, targetWidthPx)
@@ -133,23 +139,32 @@ private fun loadDisplayBitmap(filePath: String, targetWidthPx: Int): Bitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, options)
         val srcW = options.outWidth
-        if (srcW <= 0) return null
 
-        var sampleSize = 1
-        val reqW = maxOf(1, targetWidthPx)
-        while (srcW / (sampleSize * 2) >= reqW) {
-            sampleSize *= 2
-        }
+        if (srcW > 0) {
+            var sampleSize = 1
+            val reqW = maxOf(1, targetWidthPx)
+            while (srcW / (sampleSize * 2) >= reqW) {
+                sampleSize *= 2
+            }
 
-        val decodeOptions = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bmp = BitmapFactory.decodeFile(file.absolutePath, decodeOptions)
+            if (bmp != null) return bmp
         }
-        val bmp = BitmapFactory.decodeFile(file.absolutePath, decodeOptions)
-        if (bmp != null) return bmp
 
         if (file.extension.equals("jxl", ignoreCase = true)) {
-            return com.awxkee.jxlcoder.JxlCoder.decode(file.readBytes())
+            val fullBmp = com.awxkee.jxlcoder.JxlCoder.decode(file.readBytes())
+            val reqW = maxOf(1, targetWidthPx)
+            if (fullBmp.width > reqW) {
+                val targetH = ((fullBmp.height.toDouble() / fullBmp.width.toDouble()) * reqW).toInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(fullBmp, reqW, targetH, true)
+                if (scaled != fullBmp) fullBmp.recycle()
+                return scaled
+            }
+            return fullBmp
         }
         null
     } catch (e: Exception) {
@@ -468,11 +483,34 @@ private fun saveManualSlices(
         val outputDir = File(outputFolderPath)
         if (!outputDir.exists()) outputDir.mkdirs()
 
-        onProgress("Memuat gambar...")
+        if (imageMetas.isEmpty()) {
+            onError("Tidak ada gambar yang berhasil dimuat")
+            return
+        }
 
-        val loadedBitmaps = mutableListOf<Bitmap>()
-        for ((idx, meta) in imageMetas.withIndex()) {
-            onProgress("Memproses gambar ${idx + 1}/${imageMetas.size}...")
+        // Precompute scaled virtual Y coordinates matching canvasWidth without loading bitmaps into RAM
+        data class ScaledMeta(val path: String, val scaledH: Int, val startY: Int, val endY: Int)
+        val scaledMetas = ArrayList<ScaledMeta>(imageMetas.size)
+        var runScaledY = 0
+        for (meta in imageMetas) {
+            val scaledH = if (meta.width != canvasWidth && meta.width > 0) {
+                ((meta.height.toDouble() / meta.width.toDouble()) * canvasWidth).toInt().coerceAtLeast(1)
+            } else {
+                meta.height.coerceAtLeast(1)
+            }
+            scaledMetas.add(ScaledMeta(meta.path, scaledH, runScaledY, runScaledY + scaledH))
+            runScaledY += scaledH
+        }
+
+        val activeBitmaps = HashMap<Int, Bitmap>()
+        val totalSlices = allCuts.size - 1
+        val ext = outputType.removePrefix(".")
+        val srcRect = android.graphics.Rect()
+        val dstRect = android.graphics.Rect()
+
+        fun ensureImageLoaded(idx: Int): Bitmap? {
+            activeBitmaps[idx]?.let { if (!it.isRecycled) return it }
+            val meta = scaledMetas[idx]
             val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
             var bmp = BitmapFactory.decodeFile(meta.path, options)
             if (bmp == null && File(meta.path).extension.equals("jxl", ignoreCase = true)) {
@@ -486,79 +524,145 @@ private fun saveManualSlices(
                     if (resized != bmp) bmp.recycle()
                     bmp = resized
                 }
-                loadedBitmaps.add(bmp)
+                activeBitmaps[idx] = bmp
             }
+            return bmp
         }
 
-        if (loadedBitmaps.isEmpty()) {
-            onError("Tidak ada gambar yang berhasil dimuat")
-            return
-        }
+        try {
+            for (j in 0 until totalSlices) {
+                val sliceStartY = allCuts[j]
+                val sliceEndY = allCuts[j + 1]
+                val sliceH = sliceEndY - sliceStartY
+                if (sliceH <= 0) continue
 
-        val canvas = SmartStitcher.VirtualCanvas(loadedBitmaps)
+                onProgress("Memotong slice ${j + 1}/$totalSlices...")
 
-        val totalSlices = allCuts.size - 1
-        val ext = outputType.removePrefix(".")
+                val sliceBmp = Bitmap.createBitmap(canvasWidth, sliceH, Bitmap.Config.ARGB_8888)
+                try {
+                    val drawCanvas = android.graphics.Canvas(sliceBmp)
+                    drawCanvas.drawColor(android.graphics.Color.WHITE)
 
-        for (j in 0 until totalSlices) {
-            val sliceStartY = allCuts[j]
-            val sliceEndY = allCuts[j + 1]
-            val sliceH = sliceEndY - sliceStartY
-            if (sliceH <= 0) continue
+                    for (i in scaledMetas.indices) {
+                        val m = scaledMetas[i]
+                        if (m.endY <= sliceStartY) continue
+                        if (m.startY >= sliceEndY) break
 
-            onProgress("Memotong slice ${j + 1}/$totalSlices...")
+                        val bmp = ensureImageLoaded(i) ?: continue
+                        val overlapStart = maxOf(sliceStartY, m.startY)
+                        val overlapEnd = minOf(sliceEndY, m.endY)
+                        val copyH = overlapEnd - overlapStart
+                        if (copyH <= 0) continue
 
-            val sliceBmp = canvas.extractSlice(0, sliceStartY, canvasWidth, sliceH)
+                        val localSrcY = (overlapStart - m.startY).coerceIn(0, maxOf(0, bmp.height - 1))
+                        val safeCopyH = minOf(copyH, maxOf(0, bmp.height - localSrcY))
+                        val copyW = minOf(canvasWidth, bmp.width)
+                        val localDstY = overlapStart - sliceStartY
 
-            val fileName = String.format(Locale.ROOT, "%02d.%s", j + 1, ext)
-            val outFile = File(outputDir, fileName)
-
-            when (outputType.lowercase(Locale.ROOT)) {
-                ".bmp" -> MainActivity.saveAsBmp(sliceBmp, outFile)
-                ".jpg", ".jpeg" -> {
-                    outFile.outputStream().buffered().use { out ->
-                        sliceBmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), out)
+                        if (safeCopyH > 0 && copyW > 0) {
+                            srcRect.set(0, localSrcY, copyW, localSrcY + safeCopyH)
+                            dstRect.set(0, localDstY, copyW, localDstY + safeCopyH)
+                            drawCanvas.drawBitmap(bmp, srcRect, dstRect, null)
+                        }
                     }
-                }
-                ".webp" -> {
-                    outFile.outputStream().buffered().use { out ->
-                        if (android.os.Build.VERSION.SDK_INT >= 30) {
-                            if (quality >= 100) {
-                                sliceBmp.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, out)
-                            } else {
-                                sliceBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, quality.coerceIn(1, 100), out)
+
+                    val fileName = String.format(Locale.ROOT, "%02d.%s", j + 1, ext)
+                    val outFile = File(outputDir, fileName)
+
+                    when (outputType.lowercase(Locale.ROOT)) {
+                        ".bmp" -> MainActivity.saveAsBmp(sliceBmp, outFile)
+                        ".jpg", ".jpeg" -> {
+                            outFile.outputStream().buffered(65536).use { out ->
+                                sliceBmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), out)
                             }
-                        } else {
-                            @Suppress("DEPRECATION")
-                            sliceBmp.compress(Bitmap.CompressFormat.WEBP, quality.coerceIn(1, 100), out)
+                        }
+                        ".webp" -> {
+                            var ok = false
+                            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                                if (quality >= 100) {
+                                    ok = outFile.outputStream().use { out ->
+                                        val res = sliceBmp.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 75, out)
+                                        out.flush()
+                                        res
+                                    } && outFile.length() > 0L
+                                    if (!ok) {
+                                        ok = outFile.outputStream().use { out ->
+                                            val res = sliceBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 100, out)
+                                            out.flush()
+                                            res
+                                        } && outFile.length() > 0L
+                                    }
+                                } else {
+                                    ok = outFile.outputStream().use { out ->
+                                        val res = sliceBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, quality.coerceIn(1, 100), out)
+                                        out.flush()
+                                        res
+                                    } && outFile.length() > 0L
+                                }
+                            }
+                            if (!ok) {
+                                @Suppress("DEPRECATION")
+                                ok = outFile.outputStream().use { out ->
+                                    val res = sliceBmp.compress(Bitmap.CompressFormat.WEBP, quality.coerceIn(1, 100), out)
+                                    out.flush()
+                                    res
+                                } && outFile.length() > 0L
+                            }
+                            if (!ok) {
+                                outFile.outputStream().use { out ->
+                                    sliceBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                    out.flush()
+                                }
+                            }
+                        }
+                        ".avif" -> {
+                            val avifFormat = try {
+                                Bitmap.CompressFormat.valueOf("AVIF")
+                            } catch (_: Exception) {
+                                null
+                            }
+                            val ok = if (avifFormat != null) {
+                                outFile.outputStream().use { out ->
+                                    val res = sliceBmp.compress(avifFormat, quality.coerceIn(1, 100), out)
+                                    out.flush()
+                                    res
+                                } && outFile.length() > 0L
+                            } else {
+                                false
+                            }
+                            if (!ok) {
+                                outFile.outputStream().use { out ->
+                                    sliceBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                    out.flush()
+                                }
+                            }
+                        }
+                        else -> { // .png
+                            outFile.outputStream().buffered(65536).use { out ->
+                                sliceBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                            }
                         }
                     }
+                } finally {
+                    if (!sliceBmp.isRecycled) sliceBmp.recycle()
                 }
-                ".avif" -> {
-                    outFile.outputStream().buffered().use { out ->
-                        val avifFormat = try {
-                            Bitmap.CompressFormat.valueOf("AVIF")
-                        } catch (_: Exception) {
-                            null
-                        }
-                        if (avifFormat != null) {
-                            sliceBmp.compress(avifFormat, quality.coerceIn(1, 100), out)
-                        } else {
-                            sliceBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-                        }
-                    }
-                }
-                else -> { // .png
-                    outFile.outputStream().buffered().use { out ->
-                        sliceBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+
+                // Recycle any loaded bitmaps that are completely above sliceEndY
+                val iter = activeBitmaps.entries.iterator()
+                while (iter.hasNext()) {
+                    val entry = iter.next()
+                    if (scaledMetas[entry.key].endY <= sliceEndY) {
+                        if (!entry.value.isRecycled) entry.value.recycle()
+                        iter.remove()
                     }
                 }
             }
-
-            sliceBmp.recycle()
+        } finally {
+            for (bmp in activeBitmaps.values) {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+            activeBitmaps.clear()
         }
-
-        canvas.recycle()
 
         onProgress("Memproses format kemasan ($packaging)...")
         val rawFile = outputDir
