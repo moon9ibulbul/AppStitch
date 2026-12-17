@@ -24,6 +24,9 @@ import java.net.URLDecoder
 import java.util.Locale
 import java.util.UUID
 import java.util.regex.Pattern
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 data class QueueItem(
     val id: String = UUID.randomUUID().toString(),
@@ -932,10 +935,19 @@ object BatoEngine {
                 if (rawBytes.isEmpty()) {
                     throw Exception("Empty image payload for $downloadUrl")
                 }
-                val bytes = if (cleanUrlStr.contains("cpx=") || urlStr.contains("cpx=") || BilibiliApi.isCpxPayload(rawBytes)) {
-                    BilibiliApi.decryptCpxImage(rawBytes, urlStr)
-                } else {
-                    rawBytes
+                val kpKey = extractFragmentParam(uri.encodedFragment, "kpKey")
+                val isKpEncrypted = extractFragmentParam(uri.encodedFragment, "kpEnc") == "1"
+                val bytes = when {
+                    cleanUrlStr.contains("cpx=") || urlStr.contains("cpx=") || BilibiliApi.isCpxPayload(rawBytes) -> {
+                        BilibiliApi.decryptCpxImage(rawBytes, urlStr)
+                    }
+                    isKpEncrypted || !kpKey.isNullOrBlank() -> {
+                        if (kpKey.isNullOrBlank()) {
+                            throw Exception("Missing KakaoPage decryptKey for $downloadUrl")
+                        }
+                        decryptKakaopageImage(rawBytes, kpKey)
+                    }
+                    else -> rawBytes
                 }
                 target.writeBytes(bytes)
                 return fixImageExtension(target)
@@ -944,6 +956,39 @@ object BatoEngine {
             }
         }
         throw lastException ?: Exception("Failed to download image $urlStr")
+    }
+
+    private fun extractFragmentParam(fragment: String?, key: String): String? {
+        if (fragment.isNullOrBlank()) return null
+        for (part in fragment.split("&")) {
+            if (part.contains("=")) {
+                val k = part.substringBefore("=")
+                if (k == key) {
+                    val rawVal = part.substringAfter("=")
+                    return try { URLDecoder.decode(rawVal, "UTF-8") } catch (_: Exception) { rawVal }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun base64UrlToBytes(str: String): ByteArray {
+        var b64 = str.trim().replace('-', '+').replace('_', '/')
+        val pad = (4 - (b64.length % 4)) % 4
+        if (pad > 0) b64 += "=".repeat(pad)
+        return android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+    }
+
+    private fun decryptKakaopageImage(rawBytes: ByteArray, decryptKey: String): ByteArray {
+        if (rawBytes.size <= 28) {
+            throw Exception("Encrypted KakaoPage payload too short (${rawBytes.size} bytes)")
+        }
+        val keyBytes = base64UrlToBytes(decryptKey)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val keySpec = SecretKeySpec(keyBytes, "AES")
+        val gcmSpec = GCMParameterSpec(128, rawBytes, 0, 12)
+        cipher.init(Cipher.DECRYPT_MODE, keySpec, gcmSpec)
+        return cipher.doFinal(rawBytes, 12, rawBytes.size - 12)
     }
 
     private fun fixImageExtension(file: File): File {
@@ -958,6 +1003,7 @@ object BatoEngine {
         val isPng = read >= 8 && header[0] == 0x89.toByte() && header[1] == 0x50.toByte() &&
                 header[2] == 0x4E.toByte() && header[3] == 0x47.toByte()
         val isJpeg = read >= 3 && header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte() && header[2] == 0xFF.toByte()
+        val isGif = read >= 3 && header[0] == 0x47.toByte() && header[1] == 0x49.toByte() && header[2] == 0x46.toByte()
         val isFakeJpg = headerStr.contains("Fake jpg")
         val isAvif = read >= 12 && (headerStr.substring(4, 12) == "ftypavif" || headerStr.substring(4, 12) == "ftypavis")
         val isJxl = (read >= 2 && header[0] == 0xFF.toByte() && header[1] == 0x0A.toByte()) ||
@@ -971,6 +1017,7 @@ object BatoEngine {
             isAvif -> "avif"
             isPng -> "png"
             isJpeg -> "jpg"
+            isGif -> "gif"
             isBmp -> "bmp"
             else -> null
         }

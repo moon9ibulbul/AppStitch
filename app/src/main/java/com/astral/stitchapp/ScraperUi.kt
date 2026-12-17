@@ -864,7 +864,9 @@ object ScraperScripts {
         window._kpState = window._kpState || {
             items: new Map(),
             orderedNos: [],
-            titleHint: null
+            titleHint: null,
+            lastRequest: null,
+            refreshing: null
         };
         const state = window._kpState;
 
@@ -872,23 +874,52 @@ object ScraperScripts {
             try { return JSON.parse(jsonText); } catch(e) { return null; }
         }
 
+        // Mendukung dua bentuk data:
+        // 1. Respons BFF mentah (snake_case): viewer_data.download_data.members.{sAtsServerUrl, encrypted, files[].{no, secureUrl, key}}
+        // 2. Bentuk hasil mapping frontend (camelCase): viewerData.imageDownloadData.{isEncrypted, files[].{no, secureUrl, decryptKey}}
         function extractFilesFromRestAPI(jsonObj) {
             try {
-                if (!jsonObj) return null;
-                let title = null;
-                if (jsonObj.item && jsonObj.item.title) {
-                    title = jsonObj.item.title;
-                }
-                const viewerData = jsonObj.viewer_data || jsonObj.viewerData;
-                if (viewerData) {
-                    if (viewerData.type === 'ImageViewerData' && viewerData.imageDownloadData && viewerData.imageDownloadData.files) {
-                        const files = viewerData.imageDownloadData.files.map(f => ({
+                if (!jsonObj || typeof jsonObj !== 'object') return null;
+
+                const root = (jsonObj.data && (jsonObj.data.viewer_data || jsonObj.data.viewerData))
+                    ? jsonObj.data
+                    : jsonObj;
+
+                const title = (root.item && root.item.title) || null;
+                const viewer = root.viewer_data || root.viewerData;
+                if (!viewer || typeof viewer !== 'object') return null;
+
+                // Bentuk mentah BFF: download_data.members
+                const dd = viewer.download_data || viewer.downloadData;
+                if (dd && dd.members) {
+                    const m = dd.members;
+                    const base = String(m.sAtsServerUrl || m.atsServerUrl || '').replace(/^http:\/\//, 'https://');
+                    const isEncrypted = m.encrypted === true;
+                    const files = (m.files || []).map(f => {
+                        const u = f.secureUrl || f.secure_url || '';
+                        return {
                             no: f.no,
-                            url: f.secureUrl
-                        }));
-                        return { title, files };
-                    }
+                            url: /^https?:\/\//i.test(u) ? u : base + u,
+                            decryptKey: f.key || f.decryptKey || '',
+                            isEncrypted: isEncrypted
+                        };
+                    }).filter(f => f.no != null && f.url);
+                    return { title, files };
                 }
+
+                // Bentuk camelCase: imageDownloadData
+                const id = viewer.imageDownloadData || viewer.image_download_data;
+                if (id && Array.isArray(id.files)) {
+                    const isEncrypted = id.isEncrypted === true || id.encrypted === true;
+                    const files = id.files.map(f => ({
+                        no: f.no,
+                        url: f.secureUrl || f.secure_url || f.url || '',
+                        decryptKey: f.decryptKey || f.key || '',
+                        isEncrypted: isEncrypted
+                    })).filter(f => f.no != null && f.url);
+                    return { title, files };
+                }
+
                 return null;
             } catch (err) {
                 return null;
@@ -897,33 +928,85 @@ object ScraperScripts {
 
         function addFiles(list) {
             let added = 0;
+            let updated = 0;
             for (const item of list) {
-                if (!item || !item.no || !item.url) continue;
+                if (!item || item.no == null || !item.url) continue;
                 const key = Number(item.no);
-                if (!state.items.has(key)) {
-                    state.items.set(key, { no: key, url: item.url });
+                if (!Number.isFinite(key)) continue;
+                const existing = state.items.get(key);
+                const nextKey = item.decryptKey || '';
+                const nextEnc = !!item.isEncrypted;
+                if (!existing) {
+                    state.items.set(key, {
+                        no: key,
+                        url: item.url,
+                        decryptKey: nextKey,
+                        isEncrypted: nextEnc
+                    });
                     added++;
+                } else if (existing.url !== item.url || existing.decryptKey !== nextKey || existing.isEncrypted !== nextEnc) {
+                    existing.url = item.url;
+                    existing.decryptKey = nextKey;
+                    existing.isEncrypted = nextEnc;
+                    updated++;
                 }
             }
             state.orderedNos = Array.from(state.items.keys()).sort((a, b) => a - b);
             if (window.Android && window.Android.updateProgress) {
                 window.Android.updateProgress(state.items.size, state.items.size, true);
             }
+            return { added, updated };
+        }
+
+        function ingestObject(obj) {
+            const result = extractFilesFromRestAPI(obj);
+            if (result && result.files && result.files.length) {
+                if (result.title && state.titleHint && result.title !== state.titleHint) {
+                    state.items.clear();
+                    state.orderedNos = [];
+                }
+                if (result.title) state.titleHint = result.title;
+                addFiles(result.files);
+                const encCount = result.files.filter(f => f.isEncrypted && f.decryptKey).length;
+                log("Detected KakaoPage viewer data: " + result.files.length + " files" + (encCount > 0 ? " (" + encCount + " AES-GCM encrypted)" : "") + ". Title: " + (result.title || "Unknown"));
+                return true;
+            }
+            return false;
         }
 
         function detectAndIngest(text) {
             if (!text) return;
-            if (text.indexOf('"viewer_data"') === -1 && text.indexOf('"viewerData"') === -1 && text.indexOf('"imageDownloadData"') === -1) {
+            if (
+                text.indexOf('"viewer_data"') === -1 &&
+                text.indexOf('"viewerData"') === -1 &&
+                text.indexOf('"imageDownloadData"') === -1 &&
+                text.indexOf('"download_data"') === -1
+            ) {
                 return;
             }
             const obj = safeParse(text);
-            if (!obj) return;
-            const result = extractFilesFromRestAPI(obj);
-            if (result && result.files && result.files.length) {
-                if (result.title) state.titleHint = result.title;
-                addFiles(result.files);
-                log("Detected KakaoPage viewer data: " + result.files.length + " files. Title: " + (result.title || "Unknown"));
-            }
+            if (obj) ingestObject(obj);
+        }
+
+        function refreshViewerData() {
+            if (!state.lastRequest || typeof window._kpOrigFetch !== 'function') return Promise.resolve(false);
+            if (state.refreshing) return state.refreshing;
+            const req = state.lastRequest;
+            state.refreshing = (async () => {
+                try {
+                    const resp = await window._kpOrigFetch(req.input, req.init);
+                    if (!resp || !resp.ok) return false;
+                    const txt = await resp.text();
+                    const obj = safeParse(txt);
+                    if (!obj) return false;
+                    return ingestObject(obj);
+                } catch (e) {
+                    return false;
+                } finally {
+                    state.refreshing = null;
+                }
+            })();
+            return state.refreshing;
         }
 
         window._kpTokens = window._kpTokens || {};
@@ -990,12 +1073,16 @@ object ScraperScripts {
             window._kpHooksInstalled = true;
 
             const _fetch = window.fetch;
+            window._kpOrigFetch = _fetch;
             window.fetch = async function(input, init) {
                 try {
                     if (init && init.headers) captureHeaders(init.headers);
                     if (input && input.headers) captureHeaders(input.headers);
                     const url = (typeof input === 'string') ? input : (input?.url || '');
                     const isTarget = url.includes(BFF_HOST) && url.includes(API_PATH);
+                    if (isTarget) {
+                        state.lastRequest = { input: input, init: init };
+                    }
                     const resp = await _fetch.apply(this, arguments);
                     if (isTarget) {
                         resp.clone().text().then(detectAndIngest).catch(()=>{});
@@ -1018,10 +1105,15 @@ object ScraperScripts {
             };
             XMLHttpRequest.prototype.open = function(method, url) {
                 this._kakaoTarget = (typeof url === 'string' && url.includes(BFF_HOST) && url.includes(API_PATH));
+                this._kakaoUrl = url;
+                this._kakaoMethod = method;
                 return origOpen.apply(this, arguments);
             };
-            XMLHttpRequest.prototype.send = function() {
+            XMLHttpRequest.prototype.send = function(body) {
                 if (this._kakaoTarget) {
+                    const reqInit = { method: this._kakaoMethod, credentials: 'include' };
+                    if (body !== undefined && body !== null) reqInit.body = body;
+                    state.lastRequest = { input: this._kakaoUrl, init: reqInit };
                     this.addEventListener('readystatechange', function() {
                         try {
                             if (this.readyState === 4 && (this.status >= 200 && this.status < 300)) {
@@ -1043,7 +1135,24 @@ object ScraperScripts {
                     log("No images detected yet. Opening/browsing viewer episode required.");
                     throw new Error("No images detected. Please open an episode in KakaoPage viewer first.");
                 }
-                const orderedUrls = state.orderedNos.map(no => state.items.get(no).url);
+
+                const hasEncrypted = state.orderedNos.some(no => {
+                    const it = state.items.get(no);
+                    return it && it.isEncrypted;
+                });
+                if (hasEncrypted && state.lastRequest) {
+                    log("Refreshing KakaoPage viewer keys...");
+                    await refreshViewerData();
+                }
+
+                const orderedUrls = state.orderedNos.map(no => {
+                    const item = state.items.get(no);
+                    if (item.isEncrypted && item.decryptKey) {
+                        const sep = item.url.includes('#') ? '&' : '#';
+                        return item.url + sep + 'kpEnc=1&kpKey=' + encodeURIComponent(item.decryptKey);
+                    }
+                    return item.url;
+                });
                 const title = state.titleHint || document.title.replace(" - 카카오페이지", "").trim() || "KakaoPage Episode";
 
                 // Request freshest cookies from AstralCookieBridge extension
